@@ -1,0 +1,138 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function me() { return get(/databases/$(database)/documents/users/$(request.auth.uid)).data; }
+    function hasProfile() { return signedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid)); }
+    function active() { return hasProfile() && me().blocked == false; }
+    function isAdmin() { return active() && me().role == 'admin'; }
+    function isOrganizer() { return active() && me().role in ['organizer', 'admin']; }
+    function changed() { return request.resource.data.diff(resource.data).affectedKeys(); }
+    function ownsEvent(eventId) {
+      return get(/databases/$(database)/documents/events/$(eventId)).data.organizerId == request.auth.uid;
+    }
+
+    // ---- Users (UC11, UC12) ----
+    match /users/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
+
+      // Self sign-up: only attendee/organizer, never blocked, fixed set of fields.
+      allow create: if signedIn() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['name', 'email', 'role', 'organization', 'blocked', 'createdAt'])
+        && request.resource.data.role in ['attendee', 'organizer']
+        && request.resource.data.blocked == false
+        && request.resource.data.email == request.auth.token.email;
+
+      // Users may edit their own name/organization; admins may change role/blocked of *other* users.
+      allow update: if
+        (request.auth.uid == uid && active() && changed().hasOnly(['name', 'organization']))
+        || (isAdmin() && request.auth.uid != uid
+          && changed().hasOnly(['role', 'blocked', 'updatedAt'])
+          && request.resource.data.role in ['attendee', 'organizer', 'admin']
+          && request.resource.data.blocked is bool);
+
+      allow delete: if false;
+    }
+
+    // ---- Events (UC5 create/edit/delete, UC9 review) ----
+    function validEvent(d) {
+      return d.title is string && d.title.size() > 0 && d.title.size() <= 120
+        && d.venue is string && d.venue.size() > 0
+        && d.capacity is int && d.capacity > 0 && d.capacity <= 100000
+        && d.price is number && d.price >= 0;
+    }
+
+    match /events/{eventId} {
+      // Published events are public; owners and admins also see pending/rejected ones.
+      allow read: if resource.data.status == 'approved'
+        || (signedIn() && (resource.data.organizerId == request.auth.uid || isAdmin()));
+
+      // Organizers submit events for review.
+      allow create: if isOrganizer()
+        && request.resource.data.organizerId == request.auth.uid
+        && request.resource.data.status == 'pending'
+        && validEvent(request.resource.data);
+
+      allow update: if
+        // Owners edit their event's content. Status may only move rejected -> pending (resubmission).
+        (isOrganizer() && resource.data.organizerId == request.auth.uid
+          && request.resource.data.organizerId == resource.data.organizerId
+          && changed().hasOnly(['title', 'category', 'startsAt', 'venue', 'description', 'capacity', 'price',
+                                'posterUrl', 'posterPath', 'updatedAt', 'status', 'rejectionReason'])
+          && (request.resource.data.status == resource.data.status
+              || (resource.data.status == 'rejected' && request.resource.data.status == 'pending'))
+          && validEvent(request.resource.data))
+        // Admins approve/reject; only the review fields may change.
+        || (isAdmin()
+          && changed().hasOnly(['status', 'reviewedAt', 'reviewedBy', 'rejectionReason'])
+          && request.resource.data.status in ['approved', 'rejected']);
+
+      allow delete: if isAdmin() || (isOrganizer() && resource.data.organizerId == request.auth.uid);
+    }
+
+    // ---- Ticket types (UC6) ----
+    function validTicketType(d) {
+      return d.name is string && d.name.size() > 0 && d.name.size() <= 60
+        && d.price is number && d.price >= 0
+        && d.quantity is int && d.quantity > 0
+        && d.perOrderMax is int && d.perOrderMax >= 1 && d.perOrderMax <= 20
+        && d.active is bool;
+    }
+
+    match /ticketTypes/{typeId} {
+      allow read: if true; // prices and availability are public
+
+      allow create: if isOrganizer()
+        && request.resource.data.organizerId == request.auth.uid
+        && ownsEvent(request.resource.data.eventId)
+        && request.resource.data.sold == 0
+        && validTicketType(request.resource.data);
+
+      // Owners can't change which event a type belongs to, or its sold count; quantity can't drop below sold.
+      allow update: if isOrganizer()
+        && resource.data.organizerId == request.auth.uid
+        && changed().hasOnly(['name', 'price', 'quantity', 'perOrderMax', 'active', 'updatedAt'])
+        && request.resource.data.quantity >= resource.data.sold
+        && validTicketType(request.resource.data);
+
+      // A type that has sold tickets can only be switched off, not deleted (admins excepted).
+      allow delete: if isAdmin()
+        || (isOrganizer() && resource.data.organizerId == request.auth.uid
+            && (resource.data.sold == 0 || !exists(/databases/$(database)/documents/events/$(resource.data.eventId))));
+    }
+
+    // ---- Discount codes (UC6) ----
+    match /discountCodes/{codeId} {
+      allow read: if signedIn() && (resource.data.organizerId == request.auth.uid || isAdmin());
+
+      // The id is "<eventId>_<CODE>", so a code is unique per event.
+      allow create: if isOrganizer()
+        && request.resource.data.organizerId == request.auth.uid
+        && ownsEvent(request.resource.data.eventId)
+        && codeId == request.resource.data.eventId + '_' + request.resource.data.code
+        && request.resource.data.code.matches('^[A-Z0-9_-]{3,20}$')
+        && request.resource.data.percent is int
+        && request.resource.data.percent >= 1 && request.resource.data.percent <= 100
+        && request.resource.data.used == 0
+        && request.resource.data.active == true
+        && (request.resource.data.maxUses == null
+            || (request.resource.data.maxUses is int && request.resource.data.maxUses > 0));
+
+      allow update: if isOrganizer()
+        && resource.data.organizerId == request.auth.uid
+        && changed().hasOnly(['active', 'updatedAt'])
+        && request.resource.data.active is bool;
+
+      allow delete: if isAdmin() || (isOrganizer() && resource.data.organizerId == request.auth.uid);
+    }
+
+    // ---- Admin audit log ----
+    match /auditLogs/{logId} {
+      allow read: if isAdmin();
+      allow create: if isAdmin() && request.resource.data.actorId == request.auth.uid;
+      allow update, delete: if false;
+    }
+  }
+}
