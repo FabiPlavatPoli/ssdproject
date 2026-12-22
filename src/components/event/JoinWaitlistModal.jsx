@@ -3,15 +3,13 @@ import Modal from '../Modal'
 import { btn } from '../ui'
 import Icon from '../Icon'
 
-// Mount only while open so the form resets each time.
-export default function JoinWaitlistModal({ tier, ahead, onClose, onConfirm }) {
-  const [email, setEmail] = useState('')
-  const [sms, setSms] = useState(true)
-  const position = ahead + 1
+/** Mount only while open. */
+export default function JoinWaitlistModal({ tier, email, onClose, onConfirm }) {
+  const [saving, setSaving] = useState(false)
 
-  const submit = (e) => {
-    e.preventDefault()
-    onConfirm({ email, sms, position })
+  const join = () => {
+    setSaving(true)
+    onConfirm()
   }
 
   return (
@@ -27,58 +25,24 @@ export default function JoinWaitlistModal({ tier, ahead, onClose, onConfirm }) {
           </div>
         </div>
 
-        <div className="p-space-md rounded-xl bg-surface-container-low flex flex-col gap-space-xs text-body-sm font-body-sm text-on-surface-variant">
-          <p className="text-on-surface font-semibold">How it works</p>
-          <ul className="list-disc pl-4 space-y-1">
-            <li>
-              {ahead === 0
-                ? 'Nobody is waiting yet — you would be first in line.'
-                : `${ahead} ${ahead === 1 ? 'person is' : 'people are'} currently waiting ahead of you.`}
-            </li>
-            <li>As soon as an attendee cancels their pass, you'll receive a push notification and email.</li>
-            <li>
-              You will have exactly <strong>24 hours</strong> to claim and purchase the ticket before it passes to the next
-              person.
-            </li>
-          </ul>
-        </div>
+        <ul className="p-space-md pl-8 rounded-xl bg-surface-container-low list-disc space-y-1 text-body-sm font-body-sm text-on-surface-variant">
+          <li>People are notified in the order they joined, one for each ticket that is freed.</li>
+          <li>
+            We’ll email <strong className="text-on-surface">{email}</strong> when it’s your turn.
+          </li>
+          <li>
+            You then have <strong className="text-on-surface">24 hours</strong> to buy the ticket before the next person is notified.
+          </li>
+        </ul>
 
-        <form className="flex flex-col gap-space-md" onSubmit={submit}>
-          <div className="flex flex-col gap-1">
-            <label className="font-label-md text-label-md text-on-surface font-medium" htmlFor="wl-email">
-              Email
-            </label>
-            <input
-              id="wl-email"
-              type="email"
-              required
-              placeholder="you@campus.edu"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              className="w-full h-10 px-3 rounded-lg bg-surface-container-low text-on-surface font-label-md text-label-md focus:outline-none focus:bg-surface-container-lowest focus:ring-2 focus:ring-primary shadow-sm"
-            />
-          </div>
-          <div className="flex items-center gap-2">
-            <input
-              id="wl-notify"
-              type="checkbox"
-              className="w-4 h-4 rounded accent-primary"
-              checked={sms}
-              onChange={(e) => setSms(e.target.checked)}
-            />
-            <label className="font-body-sm text-body-sm text-on-surface-variant" htmlFor="wl-notify">
-              Also text me when a spot opens
-            </label>
-          </div>
-          <div className="flex items-center justify-end gap-space-sm pt-space-xs">
-            <button className={btn.secondary} onClick={onClose} type="button">
-              Cancel
-            </button>
-            <button className={btn.primary} type="submit">
-              Join waitlist (#{position})
-            </button>
-          </div>
-        </form>
+        <div className="flex items-center justify-end gap-space-sm">
+          <button className={btn.secondary} onClick={onClose} type="button" disabled={saving}>
+            Cancel
+          </button>
+          <button className={btn.primary} onClick={join} type="button" disabled={saving}>
+            {saving ? 'Joining…' : 'Join waitlist'}
+          </button>
+        </div>
       </div>
     </Modal>
   )
