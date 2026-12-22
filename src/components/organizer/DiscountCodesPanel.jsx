@@ -13,10 +13,12 @@ import {
 const input =
   'h-9 px-2.5 rounded-lg bg-white border border-slate-200 text-[13px] focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary min-w-0'
 
+const today = () => new Date().toLocaleDateString('en-CA') // YYYY-MM-DD, local time
+
 /** UC6: discount codes for one event. */
 export default function DiscountCodesPanel({ user, event, codes, showToast, onConfirmDelete }) {
   const [adding, setAdding] = useState(false)
-  const [form, setForm] = useState({ code: '', percent: '', maxUses: '' })
+  const [form, setForm] = useState({ code: '', percent: '', maxUses: '', expires: '' })
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
 
@@ -27,7 +29,7 @@ export default function DiscountCodesPanel({ user, event, codes, showToast, onCo
 
   const close = () => {
     setAdding(false)
-    setForm({ code: '', percent: '', maxUses: '' })
+    setForm({ code: '', percent: '', maxUses: '', expires: '' })
     setError('')
   }
 
@@ -95,6 +97,10 @@ export default function DiscountCodesPanel({ user, event, codes, showToast, onCo
               value={form.maxUses}
               onChange={set('maxUses')}
             />
+            <label className="col-span-2 sm:col-span-3 flex items-center gap-2 text-[12px] text-slate-500">
+              Expires after (optional)
+              <input className={`${input} flex-1`} type="date" min={today()} value={form.expires} onChange={set('expires')} />
+            </label>
           </div>
           {error && <p className="mt-2 text-[12px] text-rose-600 animate-fade-in">{error}</p>}
           <div className="mt-3 flex justify-end gap-2">
@@ -114,8 +120,9 @@ export default function DiscountCodesPanel({ user, event, codes, showToast, onCo
         <ul className="divide-y divide-slate-100">
           {codes.map((c) => {
             const exhausted = c.maxUses != null && c.used >= c.maxUses
+            const expired = !!c.expiresAt && c.expiresAt.toDate() <= new Date()
             return (
-              <li key={c.id} className={`py-2.5 flex items-center gap-3 animate-rise-in ${c.active && !exhausted ? '' : 'opacity-50'}`}>
+              <li key={c.id} className={`py-2.5 flex items-center gap-3 animate-rise-in ${c.active && !exhausted && !expired ? '' : 'opacity-50'}`}>
                 <div className="flex-1 min-w-0">
                   <p className="text-[13px]">
                     <span className="font-mono font-semibold text-slate-900">{c.code}</span>{' '}
@@ -123,7 +130,8 @@ export default function DiscountCodesPanel({ user, event, codes, showToast, onCo
                   </p>
                   <p className="text-[12px] text-slate-400">
                     {c.used ?? 0}
-                    {c.maxUses != null ? `/${c.maxUses}` : ''} used{!c.active ? ' · paused' : exhausted ? ' · used up' : ''}
+                    {c.maxUses != null ? `/${c.maxUses}` : ''} used{!c.active ? ' · paused' : expired ? ' · expired' : exhausted ? ' · used up' : ''}
+                    {c.expiresAt && !expired ? ` · until ${c.expiresAt.toDate().toLocaleDateString()}` : ''}
                   </p>
                 </div>
                 <button type="button" onClick={() => toggle(c)} className={btnSm.ghost}>

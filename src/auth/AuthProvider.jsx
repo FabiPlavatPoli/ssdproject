@@ -14,18 +14,19 @@ import { AuthContext } from './context'
 /*
  * Authentication with Firebase Auth (email/password + Google).
  * Each account has a profile document at users/{uid} holding its role:
- *   { name, email, role: 'attendee' | 'organizer' | 'admin', organization, blocked, createdAt }
+ *   { name, email, role: 'attendee' | 'organizer' | 'admin', organization, phone, blocked, createdAt }
  * The profile is watched live, so role changes and blocks by an admin apply immediately.
  */
 
 const blockedError = () => Object.assign(new Error('blocked'), { code: 'auth/account-blocked' })
 
-async function createProfile(firebaseUser, { name, role, organization }) {
+async function createProfile(firebaseUser, { name, role, organization, phone }) {
   const profile = {
     name: name || firebaseUser.displayName || firebaseUser.email.split('@')[0],
     email: firebaseUser.email,
     role: role === 'organizer' ? 'organizer' : 'attendee', // admins are promoted by another admin
     organization: role === 'organizer' ? organization?.trim() || null : null,
+    phone: role === 'organizer' ? phone?.trim() || null : null,
     blocked: false,
     createdAt: serverTimestamp(),
   }
@@ -90,12 +91,12 @@ export default function AuthProvider({ children }) {
     return snap
   }, [])
 
-  const register = useCallback(async ({ name, email, password, role, organization }) => {
+  const register = useCallback(async ({ name, email, password, role, organization, phone }) => {
     setNotice('')
     const cred = await createUserWithEmailAndPassword(auth, email.trim(), password)
     try {
       await updateProfile(cred.user, { displayName: name.trim() })
-      return await createProfile(cred.user, { name: name.trim(), role, organization })
+      return await createProfile(cred.user, { name: name.trim(), role, organization, phone })
     } catch (err) {
       await firebaseSignOut(auth) // don't leave a half-created session behind
       throw err
@@ -114,11 +115,11 @@ export default function AuthProvider({ children }) {
 
   /** Google sign-in. A first-time Google user gets a profile with the chosen role. */
   const signInWithGoogle = useCallback(
-    async ({ role = 'attendee', organization } = {}) => {
+    async ({ role = 'attendee', organization, phone } = {}) => {
       setNotice('')
       const cred = await signInWithPopup(auth, googleProvider)
       const snap = await ensureNotBlocked(cred.user.uid)
-      return snap.exists() ? snap.data() : createProfile(cred.user, { role, organization })
+      return snap.exists() ? snap.data() : createProfile(cred.user, { role, organization, phone })
     },
     [ensureNotBlocked],
   )

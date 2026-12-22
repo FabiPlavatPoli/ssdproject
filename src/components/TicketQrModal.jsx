@@ -1,6 +1,6 @@
 import Modal from './Modal'
 import Icon from './Icon'
-import QrPlaceholder from './QrPlaceholder'
+import QrCode from './QrCode'
 
 // Distance from the top of the ticket to the perforation; the side notches are cut out at this height.
 const NOTCH_Y = '128px'
@@ -17,10 +17,9 @@ const ticketMask = {
 export default function TicketQrModal({ ticket, onClose }) {
   if (!ticket) return null
   const rows = [
-    ['Ticket', `#${ticket.id}`],
+    ['Ticket', ticket.id],
     ['Pass', ticket.tier],
-    ['Seat', ticket.seat],
-    ['Entry', ticket.entryInfo],
+    ['Name', ticket.holder],
   ].filter(([, v]) => v)
 
   return (
@@ -58,7 +57,7 @@ export default function TicketQrModal({ ticket, onClose }) {
           <div className="px-6 pt-6 pb-6 flex flex-col items-center">
             <div className="relative p-3 rounded-2xl ring-1 ring-slate-200 bg-white">
               <div className="animate-qr-reveal">
-                <QrPlaceholder variant={ticket.qrVariant} className="w-44 h-44 text-slate-900" />
+                <QrCode value={ticket.id} className="w-44 h-44" />
               </div>
               {/* Scan line that "prints" the code */}
               <div className="pointer-events-none absolute left-1 right-1 h-0.5 rounded-full bg-primary shadow-[0_0_12px_3px_rgba(164,48,115,0.55)] animate-qr-sweep" />

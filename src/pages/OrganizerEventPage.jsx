@@ -9,10 +9,12 @@ import { useToast } from '../hooks/useToast'
 import { useAuth } from '../auth/useAuth'
 import { authErrorMessage } from '../auth/roles'
 import { categoryLabel } from '../data/events'
-import { deleteEvent, eventImage, formatStart, syncEventPrice, updateEvent, watchEvent } from '../services/events'
+import { cancelEvent, cancelEventTickets, deleteEvent, eventImage, formatStart, syncEventPrice, updateEvent, watchEvent } from '../services/events'
 import { watchTicketTypes } from '../services/ticketTypes'
 import { watchDiscountCodes } from '../services/discountCodes'
 import EventFormModal from '../components/organizer/EventFormModal'
+import CancelEventModal from '../components/CancelEventModal'
+import LiveStatsDrawer from '../components/organizer/LiveStatsDrawer'
 import TicketTypesPanel from '../components/organizer/TicketTypesPanel'
 import DiscountCodesPanel from '../components/organizer/DiscountCodesPanel'
 
@@ -20,6 +22,7 @@ const STATUS = {
   pending: { label: 'In review', className: 'bg-amber-50 text-amber-700 ring-amber-200' },
   approved: { label: 'Live', className: 'bg-emerald-50 text-emerald-700 ring-emerald-200' },
   rejected: { label: 'Rejected', className: 'bg-rose-50 text-rose-700 ring-rose-200' },
+  cancelled: { label: 'Cancelled', className: 'bg-slate-100 text-slate-600 ring-slate-200' },
 }
 
 function Spinner() {
@@ -39,6 +42,8 @@ export default function OrganizerEventPage() {
   const [types, setTypes] = useState([])
   const [codes, setCodes] = useState([])
   const [editing, setEditing] = useState(false)
+  const [cancelling, setCancelling] = useState(false)
+  const [statsOpen, setStatsOpen] = useState(false)
   const [confirm, setConfirm] = useState(null)
   const [deleting, setDeleting] = useState(false)
   const [toast, showToast] = useToast()
@@ -54,12 +59,19 @@ export default function OrganizerEventPage() {
     return () => subs.forEach((u) => u())
   }, [id, isOwner, user, showToast])
 
+  // Finish cancelling tickets if an earlier cancellation was interrupted (closed tab, lost connection).
+  const cancelled = isOwner && event.status === 'cancelled'
+  const organizerId = event?.organizerId
+  useEffect(() => {
+    if (cancelled) cancelEventTickets({ id, organizerId }).catch((err) => showToast(authErrorMessage(err), 'error'))
+  }, [cancelled, id, organizerId, showToast])
+
   // Keep the event's "from" price in step with its cheapest ticket type on sale.
   useEffect(() => {
-    if (!isOwner) return
+    if (!isOwner || cancelled) return
     const onSale = types.filter((t) => t.active)
     if (onSale.length && Math.min(...onSale.map((t) => t.price)) !== event.price) syncEventPrice(id, types).catch(() => {})
-  }, [types, isOwner, event?.price, id])
+  }, [types, isOwner, cancelled, event?.price, id])
 
   if (event === undefined || deleting) return <Spinner />
   if (!event || !isOwner) {
@@ -120,23 +132,44 @@ export default function OrganizerEventPage() {
           <h1 className="font-headline text-[22px] font-bold text-slate-900 tracking-tight truncate">{event.title}</h1>
           <span className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ring-1 shrink-0 ${status.className}`}>{status.label}</span>
         </div>
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center flex-wrap gap-2 sm:shrink-0">
           {event.status === 'approved' && (
             <Link to={`/events/${event.id}`} className={btn.ghost}>
               <Icon name="open_in_new" className="text-[17px]" />
               View
             </Link>
           )}
-          <button type="button" className={btn.secondary} onClick={() => setEditing(true)}>
-            <Icon name="edit" className="text-[17px]" />
-            Edit
-          </button>
+          {['approved', 'cancelled'].includes(event.status) && (
+            <button type="button" className={btn.secondary} onClick={() => setStatsOpen(true)}>
+              <Icon name="monitoring" className="text-[17px]" />
+              Live stats
+            </button>
+          )}
+          {!cancelled && (
+            <button type="button" className={btn.secondary} onClick={() => setEditing(true)}>
+              <Icon name="edit" className="text-[17px]" />
+              Edit
+            </button>
+          )}
+          {event.status === 'approved' && (
+            <button type="button" className={`${btn.secondary} hover:!text-rose-600 hover:!border-rose-200`} onClick={() => setCancelling(true)}>
+              <Icon name="event_busy" className="text-[17px]" />
+              Cancel
+            </button>
+          )}
           <button type="button" className={`${btn.secondary} hover:!text-rose-600 hover:!border-rose-200`} onClick={askDelete}>
             <Icon name="delete" className="text-[17px]" />
             Delete
           </button>
         </div>
       </div>
+
+      {cancelled && (
+        <div className="mb-5 p-3.5 rounded-xl bg-slate-100 text-[13px] text-slate-700">
+          <p className="font-semibold">This event is cancelled</p>
+          {event.cancelReason && <p className="mt-0.5">Reason: {event.cancelReason}</p>}
+        </div>
+      )}
 
       {event.status === 'rejected' && (
         <div className="mb-5 p-3.5 rounded-xl bg-rose-50 ring-1 ring-rose-200 text-[13px] text-rose-800 flex items-start gap-2 animate-fade-in">
@@ -154,7 +187,7 @@ export default function OrganizerEventPage() {
         <section className={`${card} overflow-hidden lg:col-span-5`}>
           <div className="relative aspect-[16/9] bg-slate-100">
             <img src={eventImage(event)} alt="" className="w-full h-full object-cover" />
-            {!event.posterUrl && (
+            {!event.posterUrl && !cancelled && (
               <button
                 type="button"
                 onClick={() => setEditing(true)}
@@ -171,6 +204,8 @@ export default function OrganizerEventPage() {
             {[
               ['Date', formatStart(event.startsAt)],
               ['Venue', event.venue],
+              ['City', event.city || 'Not set'],
+              ['Cancel until', event.cancelUntil ? event.cancelUntil.toDate().toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : 'Event start'],
               ['Category', categoryLabel(event.category)],
               ['Capacity', `${event.capacity} seats`],
               ['From', event.price > 0 ? `$${Number(event.price).toFixed(2)}` : 'Free'],
@@ -186,12 +221,28 @@ export default function OrganizerEventPage() {
 
         {/* Ticket types + discount codes */}
         <div className="lg:col-span-7 flex flex-col gap-5">
-          <TicketTypesPanel user={user} event={event} types={types} showToast={showToast} onConfirmDelete={setConfirm} />
-          <DiscountCodesPanel user={user} event={event} codes={codes} showToast={showToast} onConfirmDelete={setConfirm} />
+          {!cancelled && (
+            <>
+              <TicketTypesPanel user={user} event={event} types={types} showToast={showToast} onConfirmDelete={setConfirm} />
+              <DiscountCodesPanel user={user} event={event} codes={codes} showToast={showToast} onConfirmDelete={setConfirm} />
+            </>
+          )}
         </div>
       </div>
 
       {editing && <EventFormModal event={event} onClose={() => setEditing(false)} onSubmit={save} />}
+      {statsOpen && <LiveStatsDrawer event={event} onClose={() => setStatsOpen(false)} />}
+      {cancelling && (
+        <CancelEventModal
+          event={event}
+          onClose={() => setCancelling(false)}
+          onConfirm={async (reason) => {
+            await cancelEvent(user, event, reason)
+            setCancelling(false)
+            showToast('Event cancelled.')
+          }}
+        />
+      )}
       {confirm && (
         <ConfirmModal
           title={confirm.title}

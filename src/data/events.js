@@ -7,6 +7,7 @@ export const CATEGORIES = [
   { id: 'campus', label: 'Campus' },
 ]
 
+// Sample events. No longer listed on Discover; their photos are the fallback for events without a poster.
 export const EVENTS = [
   {
     id: 1,
@@ -121,13 +122,6 @@ export function formatPrice(price) {
   return price === 0 ? 'Free' : `$${price.toFixed(2)}`
 }
 
-// Promo codes accepted at checkout (code -> fraction off).
-export const PROMO_CODES = { STUDENT20: 0.2 }
-
-export function getEvent(id) {
-  return EVENTS.find((e) => String(e.id) === String(id))
-}
-
 export function categoryLabel(id) {
   return CATEGORIES.find((c) => c.id === id)?.label ?? id
 }
@@ -144,8 +138,6 @@ export function getEventDetails(event) {
     organizer: d.organizer ?? null,
     agenda: d.agenda ?? [],
     speakers: d.speakers ?? [],
-    tiers: d.tiers ?? [{ id: 'standard', name: 'Standard Pass', price: event.price, max: 10, soldOut: event.soldOut }],
-    waitlistAhead: d.waitlistAhead ?? 0,
     description: d.description ?? null,
   }
 }

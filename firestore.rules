@@ -20,14 +20,17 @@ service cloud.firestore {
 
       // Self sign-up: only attendee/organizer, never blocked, fixed set of fields.
       allow create: if signedIn() && request.auth.uid == uid
-        && request.resource.data.keys().hasOnly(['name', 'email', 'role', 'organization', 'blocked', 'createdAt'])
+        && request.resource.data.keys().hasOnly(['name', 'email', 'role', 'organization', 'phone', 'blocked', 'createdAt'])
         && request.resource.data.role in ['attendee', 'organizer']
         && request.resource.data.blocked == false
+        && (request.resource.data.role == 'attendee'
+            || (request.resource.data.organization is string && request.resource.data.phone is string
+                && request.resource.data.phone.size() >= 7 && request.resource.data.phone.size() <= 20))
         && request.resource.data.email == request.auth.token.email;
 
       // Users may edit their own name/organization; admins may change role/blocked of *other* users.
       allow update: if
-        (request.auth.uid == uid && active() && changed().hasOnly(['name', 'organization']))
+        (request.auth.uid == uid && active() && changed().hasOnly(['name', 'organization', 'phone']))
         || (isAdmin() && request.auth.uid != uid
           && changed().hasOnly(['role', 'blocked', 'updatedAt'])
           && request.resource.data.role in ['attendee', 'organizer', 'admin']
@@ -45,8 +48,9 @@ service cloud.firestore {
     }
 
     match /events/{eventId} {
-      // Published events are public; owners and admins also see pending/rejected ones.
-      allow read: if resource.data.status == 'approved'
+      // Published events are public, and stay readable once cancelled so ticket holders can see why.
+      // Owners and admins also see pending/rejected ones.
+      allow read: if resource.data.status in ['approved', 'cancelled']
         || (signedIn() && (resource.data.organizerId == request.auth.uid || isAdmin()));
 
       // Organizers submit events for review.
@@ -58,14 +62,25 @@ service cloud.firestore {
       allow update: if
         // Owners edit their event's content. Status may only move rejected -> pending (resubmission).
         (isOrganizer() && resource.data.organizerId == request.auth.uid
+          && resource.data.status != 'cancelled'
           && request.resource.data.organizerId == resource.data.organizerId
           && changed().hasOnly(['title', 'category', 'startsAt', 'venue', 'description', 'capacity', 'price',
-                                'posterUrl', 'posterPath', 'updatedAt', 'status', 'rejectionReason'])
+                                'posterUrl', 'posterPath', 'updatedAt', 'status', 'rejectionReason',
+                                'city', 'cancelUntil'])
           && (request.resource.data.status == resource.data.status
               || (resource.data.status == 'rejected' && request.resource.data.status == 'pending'))
           && validEvent(request.resource.data))
+        // UC8: the owner cancels a live event, or an admin removes it. This is final.
+        || ((isAdmin() || (isOrganizer() && resource.data.organizerId == request.auth.uid))
+          && resource.data.status == 'approved'
+          && request.resource.data.status == 'cancelled'
+          && changed().hasOnly(['status', 'cancelReason', 'cancelledBy', 'cancelledAt'])
+          && request.resource.data.cancelReason is string && request.resource.data.cancelReason.size() <= 500
+          && request.resource.data.cancelledBy == request.auth.uid
+          && request.resource.data.cancelledAt == request.time)
         // Admins approve/reject; only the review fields may change.
         || (isAdmin()
+          && resource.data.status == 'pending'
           && changed().hasOnly(['status', 'reviewedAt', 'reviewedBy', 'rejectionReason'])
           && request.resource.data.status in ['approved', 'rejected']);
 
@@ -81,6 +96,35 @@ service cloud.firestore {
         && d.active is bool;
     }
 
+    // The count goes up by exactly the number of tickets listed in an order created in the same transaction.
+    function soldByOrder(typeId) {
+      let id = request.resource.data.get('lastOrderId', '');
+      let order = getAfter(/databases/$(database)/documents/orders/$(id)).data;
+      return active()
+        && changed().hasOnly(['sold', 'lastOrderId'])
+        && !exists(/databases/$(database)/documents/orders/$(id))
+        && order.userId == request.auth.uid
+        && typeId in order.typeIds
+        && resource.data.active == true
+        && order.tickets[typeId].size() > 0
+        && order.tickets[typeId].size() <= resource.data.perOrderMax
+        && request.resource.data.sold == resource.data.sold + order.tickets[typeId].size()
+        && request.resource.data.sold <= resource.data.quantity;
+    }
+
+    // The count goes down by one when the caller cancels one of their valid tickets in the same transaction.
+    function freedByCancel(typeId) {
+      let id = request.resource.data.get('lastCancelledTicketId', '');
+      let ticket = get(/databases/$(database)/documents/tickets/$(id)).data;
+      return active()
+        && changed().hasOnly(['sold', 'lastCancelledTicketId'])
+        && ticket.userId == request.auth.uid
+        && ticket.ticketTypeId == typeId
+        && ticket.status == 'valid'
+        && getAfter(/databases/$(database)/documents/tickets/$(id)).data.status == 'cancelled'
+        && request.resource.data.sold == resource.data.sold - 1;
+    }
+
     match /ticketTypes/{typeId} {
       allow read: if true; // prices and availability are public
 
@@ -91,7 +135,8 @@ service cloud.firestore {
         && validTicketType(request.resource.data);
 
       // Owners can't change which event a type belongs to, or its sold count; quantity can't drop below sold.
-      allow update: if isOrganizer()
+      // Buyers may only move the sold count, together with a matching order (UC2) or cancellation (UC4).
+      allow update: if soldByOrder(typeId) || freedByCancel(typeId) || isOrganizer()
         && resource.data.organizerId == request.auth.uid
         && changed().hasOnly(['name', 'price', 'quantity', 'perOrderMax', 'active', 'updatedAt'])
         && request.resource.data.quantity >= resource.data.sold
@@ -104,8 +149,26 @@ service cloud.firestore {
     }
 
     // ---- Discount codes (UC6) ----
+    // One use per order; refused when paused, expired or used up.
+    function usedByOrder() {
+      let id = request.resource.data.get('lastOrderId', '');
+      let order = getAfter(/databases/$(database)/documents/orders/$(id)).data;
+      return active()
+        && changed().hasOnly(['used', 'lastOrderId'])
+        && !exists(/databases/$(database)/documents/orders/$(id))
+        && order.userId == request.auth.uid
+        && order.eventId == resource.data.eventId
+        && order.discountCode == resource.data.code
+        && resource.data.active == true
+        && (resource.data.get('expiresAt', null) == null || request.time < resource.data.expiresAt)
+        && request.resource.data.used == resource.data.used + 1
+        && (resource.data.maxUses == null || request.resource.data.used <= resource.data.maxUses);
+    }
+
     match /discountCodes/{codeId} {
-      allow read: if signedIn() && (resource.data.organizerId == request.auth.uid || isAdmin());
+      // Buyers can look up a code they know, but only the owner can list them.
+      allow get: if active();
+      allow list: if signedIn() && (resource.data.organizerId == request.auth.uid || isAdmin());
 
       // The id is "<eventId>_<CODE>", so a code is unique per event.
       allow create: if isOrganizer()
@@ -118,14 +181,148 @@ service cloud.firestore {
         && request.resource.data.used == 0
         && request.resource.data.active == true
         && (request.resource.data.maxUses == null
-            || (request.resource.data.maxUses is int && request.resource.data.maxUses > 0));
+            || (request.resource.data.maxUses is int && request.resource.data.maxUses > 0))
+        && (request.resource.data.get('expiresAt', null) == null || request.resource.data.expiresAt is timestamp);
 
-      allow update: if isOrganizer()
+      allow update: if usedByOrder() || isOrganizer()
         && resource.data.organizerId == request.auth.uid
         && changed().hasOnly(['active', 'updatedAt'])
         && request.resource.data.active is bool;
 
       allow delete: if isAdmin() || (isOrganizer() && resource.data.organizerId == request.auth.uid);
+    }
+
+    // ---- Orders (UC2) ----
+    // Rules have no loops, so an order holds at most 5 ticket types and each one is checked in turn.
+    function lineTotal(d, orderId, i) {
+      return i >= d.typeIds.size() ? 0 : checkedLine(d, orderId, d.typeIds[i]);
+    }
+    function checkedLine(d, orderId, typeId) {
+      let type = getAfter(/databases/$(database)/documents/ticketTypes/$(typeId)).data;
+      // A line that doesn't belong to this order makes the total negative, which the order check refuses.
+      return type.eventId == d.eventId && type.lastOrderId == orderId
+        ? d.tickets[typeId].size() * type.price : -1000000000;
+    }
+    function discountOk(d, orderId) {
+      return d.discountCode == null
+        ? d.discountPercent == 0
+        : (getAfter(/databases/$(database)/documents/discountCodes/$(d.eventId + '_' + d.discountCode)).data.lastOrderId == orderId
+           && getAfter(/databases/$(database)/documents/discountCodes/$(d.eventId + '_' + d.discountCode)).data.percent == d.discountPercent);
+    }
+    function validOrder(d, orderId) {
+      let event = get(/databases/$(database)/documents/events/$(d.eventId)).data;
+      let subtotal = lineTotal(d, orderId, 0) + lineTotal(d, orderId, 1) + lineTotal(d, orderId, 2)
+        + lineTotal(d, orderId, 3) + lineTotal(d, orderId, 4);
+      return event.status == 'approved'
+        && d.organizerId == event.organizerId
+        && d.typeIds.size() >= 1 && d.typeIds.size() <= 5
+        && d.typeIds.toSet() == d.tickets.keys().toSet()
+        && d.typeIds.toSet().size() == d.typeIds.size()
+        && d.quantity is int && d.quantity >= 1 && d.quantity <= 20
+        && subtotal >= 0
+        && math.abs(d.subtotal - subtotal) < 0.01
+        && discountOk(d, orderId)
+        && math.abs(d.total - subtotal * (100 - d.discountPercent) / 100) < 0.01;
+    }
+
+    match /orders/{orderId} {
+      allow read: if signedIn()
+        && (resource.data.userId == request.auth.uid || resource.data.organizerId == request.auth.uid || isAdmin());
+      allow create: if active()
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.userEmail == request.auth.token.email
+        && request.resource.data.status == 'paid'
+        && request.resource.data.createdAt == request.time
+        && validOrder(request.resource.data, orderId);
+      allow update, delete: if false;
+    }
+
+    // ---- Tickets (UC2, UC3, UC4) ----
+    // A ticket must be listed in an order created in the same transaction, and match its ticket type.
+    function validTicket(d, ticketId) {
+      let order = getAfter(/databases/$(database)/documents/orders/$(d.orderId)).data;
+      let type = getAfter(/databases/$(database)/documents/ticketTypes/$(d.ticketTypeId)).data;
+      return !exists(/databases/$(database)/documents/orders/$(d.orderId))
+        && order.userId == request.auth.uid
+        && ticketId in order.tickets[d.ticketTypeId]
+        && type.lastOrderId == d.orderId
+        && d.eventId == order.eventId
+        && d.organizerId == order.organizerId
+        && d.ticketTypeName == type.name
+        && d.price == type.price
+        && math.abs(d.paid - type.price * (100 - order.discountPercent) / 100) < 0.01;
+    }
+    function beforeCancelDeadline(eventId) {
+      let until = get(/databases/$(database)/documents/events/$(eventId)).data.get('cancelUntil', null);
+      return until == null || request.time < until;
+    }
+    function managesTicket() {
+      return isAdmin() || (isOrganizer() && resource.data.organizerId == request.auth.uid);
+    }
+    function eventStatus() {
+      return get(/databases/$(database)/documents/events/$(resource.data.eventId)).data.status;
+    }
+    // UC10: a valid ticket is used once, and only while the event is live.
+    function checksIn() {
+      return managesTicket()
+        && resource.data.status == 'valid'
+        && request.resource.data.status == 'used'
+        && changed().hasOnly(['status', 'checkedInAt', 'checkedInBy'])
+        && request.resource.data.checkedInAt == request.time
+        && request.resource.data.checkedInBy == request.auth.uid
+        && eventStatus() == 'approved';
+    }
+    // UC8: after an event is cancelled, its valid tickets follow.
+    function cancelledWithEvent() {
+      return managesTicket()
+        && resource.data.status == 'valid'
+        && request.resource.data.status == 'cancelled'
+        && changed().hasOnly(['status', 'cancelledAt', 'cancelledBy'])
+        && request.resource.data.cancelledBy == 'event'
+        && eventStatus() == 'cancelled';
+    }
+
+    match /tickets/{ticketId} {
+      // Check-in has to be able to tell that a code does not exist.
+      allow get: if resource == null && isOrganizer();
+      allow read: if signedIn()
+        && (resource.data.userId == request.auth.uid || resource.data.organizerId == request.auth.uid || isAdmin());
+      allow create: if active()
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.holderName == me().name
+        && request.resource.data.holderEmail == request.auth.token.email
+        && request.resource.data.status == 'valid'
+        && request.resource.data.createdAt == request.time
+        && validTicket(request.resource.data, ticketId);
+      // Holders can only cancel, before the deadline, while giving the place back.
+      allow update: if checksIn() || cancelledWithEvent() || active()
+        && resource.data.userId == request.auth.uid
+        && resource.data.status == 'valid'
+        && request.resource.data.status == 'cancelled'
+        && changed().hasOnly(['status', 'cancelledAt'])
+        && getAfter(/databases/$(database)/documents/ticketTypes/$(resource.data.ticketTypeId)).data.lastCancelledTicketId == ticketId
+        && eventStatus() == 'approved'
+        && beforeCancelDeadline(resource.data.eventId);
+      allow delete: if false;
+    }
+
+    // ---- Waiting list (UC4) ----
+    match /waitlist/{entryId} {
+      allow read: if signedIn()
+        && (resource.data.userId == request.auth.uid || resource.data.organizerId == request.auth.uid || isAdmin());
+      // Only for a sold-out ticket type, once per user, and always at the back of the queue.
+      allow create: if active()
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.userEmail == request.auth.token.email
+        && entryId == request.resource.data.ticketTypeId + '_' + request.auth.uid
+        && request.resource.data.status == 'waiting'
+        && request.resource.data.createdAt == request.time
+        && soldOut(request.resource.data);
+      allow delete: if signedIn() && resource.data.userId == request.auth.uid;
+    }
+    function soldOut(d) {
+      let type = get(/databases/$(database)/documents/ticketTypes/$(d.ticketTypeId)).data;
+      return type.eventId == d.eventId && type.organizerId == d.organizerId && type.sold >= type.quantity;
     }
 
     // ---- Admin audit log ----

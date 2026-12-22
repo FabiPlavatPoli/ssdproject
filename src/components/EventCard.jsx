@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom'
 import { categoryLabel, formatPrice } from '../data/events'
 
-export default function EventCard({ event, onGetTicket, onJoinWaitlist, index = 0 }) {
+export default function EventCard({ event, soldOut = false, index = 0 }) {
   const isFree = event.price === 0
 
   return (
@@ -23,27 +23,20 @@ export default function EventCard({ event, onGetTicket, onJoinWaitlist, index = 
         <h3 className="text-[14px] font-semibold text-slate-900 tracking-tight mb-1 truncate group-hover:text-primary transition-colors">
           {event.title}
         </h3>
-        <p className="text-[12px] text-slate-500 mb-3">{event.city}</p>
+        <p className="text-[12px] text-slate-500 mb-3">{event.location}</p>
       </Link>
       <div className="pt-2.5 border-t border-slate-100 flex items-center justify-between mt-auto">
         <span className={`text-[13px] font-semibold ${isFree ? 'text-emerald-600' : 'text-slate-900'}`}>
           {formatPrice(event.price)}
         </span>
-        {event.soldOut ? (
-          <button
-            className="px-3 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-md text-[12px] font-medium transition-colors"
-            onClick={() => onJoinWaitlist(event)}
-          >
-            Waitlist
-          </button>
-        ) : (
-          <button
-            className="px-3 py-1 bg-primary hover:bg-on-primary-fixed-variant text-white rounded-md text-[12px] font-medium transition-colors"
-            onClick={() => onGetTicket(event)}
-          >
-            Get ticket
-          </button>
-        )}
+        <Link
+          to={`/events/${event.id}`}
+          className={`px-3 py-1 rounded-md text-[12px] font-medium transition-colors ${
+            soldOut ? 'bg-slate-100 hover:bg-slate-200 text-slate-700' : 'bg-primary hover:bg-on-primary-fixed-variant text-white'
+          }`}
+        >
+          {soldOut ? 'Sold out · Waitlist' : 'Get ticket'}
+        </Link>
       </div>
     </div>
   )

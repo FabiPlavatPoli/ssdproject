@@ -1,8 +1,8 @@
-import { useMemo, useState } from 'react'
+import { useState } from 'react'
 import Icon from '../Icon'
-import { PROMO_CODES } from '../../data/events'
-
-const money = (n) => `$${n.toFixed(2)}`
+import { money, priceOrder } from '../../lib/pricing'
+import { MAX_TICKETS_PER_ORDER, findDiscount } from '../../services/orders'
+import { authErrorMessage } from '../../auth/roles'
 
 function Stepper({ value, onChange, max, label }) {
   const btn = 'w-6 h-6 rounded flex items-center justify-center text-[13px] font-semibold disabled:opacity-40 disabled:cursor-not-allowed'
@@ -33,39 +33,43 @@ function Stepper({ value, onChange, max, label }) {
   )
 }
 
-export default function TicketPanel({ tiers, onCheckout, onJoinWaitlist }) {
-  const available = tiers.filter((t) => !t.soldOut)
-  const soldOut = tiers.filter((t) => t.soldOut)
+/** Ticket picker. `tiers` is live, so availability and prices can change while the user is choosing. */
+export default function TicketPanel({ eventId, tiers, closedReason, signedIn, waitingFor, onCheckout, onJoinWaitlist }) {
+  const available = closedReason ? [] : tiers.filter((t) => !t.soldOut)
+  const soldOut = closedReason ? [] : tiers.filter((t) => t.soldOut)
 
-  const [qty, setQty] = useState(() => Object.fromEntries(available.map((t, i) => [t.id, i === 0 ? 1 : 0])))
+  const [qty, setQty] = useState({})
   const [promoInput, setPromoInput] = useState('')
-  const [promo, setPromo] = useState(null) // { code, rate }
+  const [promo, setPromo] = useState(null) // { code, percent }
   const [promoError, setPromoError] = useState('')
+  const [checking, setChecking] = useState(false)
 
-  const { count, subtotal, discount, total } = useMemo(() => {
-    const count = available.reduce((n, t) => n + (qty[t.id] ?? 0), 0)
-    const subtotal = available.reduce((sum, t) => sum + (qty[t.id] ?? 0) * t.price, 0)
-    const discount = promo ? subtotal * promo.rate : 0
-    return { count, subtotal, discount, total: Math.max(0, subtotal - discount) }
-  }, [available, qty, promo])
+  // Capped by what is left right now, in case someone else bought in the meantime.
+  const quantityOf = (t) => Math.min(qty[t.id] ?? 0, t.max)
+  const lines = available.map((t) => ({ id: t.id, name: t.name, price: t.price, quantity: quantityOf(t) })).filter((l) => l.quantity > 0)
+  const { count, subtotal, discount, total } = priceOrder(lines, promo)
+  const room = MAX_TICKETS_PER_ORDER - count
 
-  const applyPromo = () => {
-    const code = promoInput.trim().toUpperCase()
-    if (!code) {
-      setPromo(null)
-      setPromoError('')
-      return
-    }
-    if (PROMO_CODES[code]) {
-      setPromo({ code, rate: PROMO_CODES[code] })
-      setPromoError('')
-    } else {
-      setPromo(null)
-      setPromoError(`“${code}” isn't a valid promo code.`)
+  const applyPromo = async () => {
+    setPromo(null)
+    setPromoError('')
+    if (!promoInput.trim()) return
+    if (!signedIn) return setPromoError('Sign in to use a discount code.')
+    setChecking(true)
+    try {
+      setPromo(await findDiscount(eventId, promoInput))
+    } catch (err) {
+      setPromoError(authErrorMessage(err))
+    } finally {
+      setChecking(false)
     }
   }
 
-  const ctaLabel = count === 0 ? 'Select at least 1 ticket' : total === 0 ? 'Get free pass' : `Pay ${money(total)}`
+  const checkout = () =>
+    onCheckout({ lines, quantities: Object.fromEntries(lines.map((l) => [l.id, l.quantity])), discount: promo, saved: discount, total })
+
+  const ctaLabel =
+    count === 0 ? 'Select at least 1 ticket' : !signedIn ? 'Sign in to continue' : total === 0 ? 'Get free pass' : `Checkout · ${money(total)}`
 
   return (
     <div className="lg:col-span-5 flex flex-col gap-space-lg lg:sticky lg:top-20">
@@ -74,9 +78,15 @@ export default function TicketPanel({ tiers, onCheckout, onJoinWaitlist }) {
           <h2 className="text-[15px] font-semibold text-slate-900">Tickets</h2>
         </div>
 
-        <div className="flex flex-col gap-2.5">
+        {(closedReason || tiers.length === 0) && (
+          <p className="text-[13px] text-slate-500">
+            {closedReason ?? 'Tickets aren’t on sale yet. Check back soon.'}
+          </p>
+        )}
+
+        <div className="flex flex-col gap-2.5 empty:hidden">
           {available.map((t) => {
-            const selected = (qty[t.id] ?? 0) > 0
+            const selected = quantityOf(t) > 0
             return (
               <div
                 key={t.id}
@@ -87,25 +97,20 @@ export default function TicketPanel({ tiers, onCheckout, onJoinWaitlist }) {
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-center gap-2">
                     <span className="text-[13px] font-bold text-on-surface">{t.name}</span>
-                    {t.badge && (
-                      <span className="px-1.5 py-0.5 rounded bg-surface-container text-on-surface text-[10px] font-semibold uppercase">
-                        {t.badge}
-                      </span>
-                    )}
-                  </div>
+                                      </div>
                   <div className="text-right shrink-0">
-                    <div className="text-[15px] font-bold text-on-surface">{t.price === 0 ? 'Free' : `$${t.price}`}</div>
+                    <div className="text-[15px] font-bold text-on-surface">{t.price === 0 ? 'Free' : money(t.price)}</div>
                     {t.price > 0 && <div className="text-[10px] text-outline">USD</div>}
                   </div>
                 </div>
                 <div className="flex items-center justify-between pt-2 border-t border-outline-variant/20">
                   <Stepper
                     label={t.name}
-                    value={qty[t.id] ?? 0}
-                    max={t.max}
+                    value={quantityOf(t)}
+                    max={Math.min(t.max, quantityOf(t) + room)}
                     onChange={(v) => setQty((q) => ({ ...q, [t.id]: v }))}
                   />
-                  <span className="text-[11px] text-outline">Max {t.max} per order</span>
+                  <span className="text-[11px] text-outline">{t.left} left · max {t.max} per order</span>
                 </div>
               </div>
             )
@@ -117,15 +122,19 @@ export default function TicketPanel({ tiers, onCheckout, onJoinWaitlist }) {
               className="p-3 rounded-lg border border-dashed border-outline-variant/40 bg-surface-container-low/40 flex items-center justify-between text-[12px]"
             >
               <span className="line-through text-outline font-medium opacity-80">
-                {t.name} ({t.price === 0 ? 'Free' : `$${t.price}`}) — Sold Out
+                {t.name} ({t.price === 0 ? 'Free' : money(t.price)}) · Sold out
               </span>
-              <button
-                className="text-[11px] font-semibold text-primary hover:underline"
-                onClick={() => onJoinWaitlist(t)}
-                type="button"
-              >
-                Waitlist
-              </button>
+              {waitingFor.has(t.id) ? (
+                <span className="text-[11px] font-semibold text-amber-700">On the waitlist</span>
+              ) : (
+                <button
+                  className="text-[11px] font-semibold text-primary hover:underline"
+                  onClick={() => onJoinWaitlist(t)}
+                  type="button"
+                >
+                  Join waitlist
+                </button>
+              )}
             </div>
           ))}
         </div>
@@ -136,24 +145,30 @@ export default function TicketPanel({ tiers, onCheckout, onJoinWaitlist }) {
               <div className="flex items-center gap-2">
                 <input
                   className="w-full h-9 px-3 rounded-lg border border-slate-200 bg-white text-on-surface text-[12px] uppercase placeholder:normal-case focus:outline-none focus:border-primary"
-                  placeholder="Promo code"
+                  placeholder="Discount code"
+                  aria-label="Discount code"
                   type="text"
                   value={promoInput}
-                  onChange={(e) => setPromoInput(e.target.value)}
+                  onChange={(e) => {
+                    setPromoInput(e.target.value)
+                    setPromo(null)
+                    setPromoError('')
+                  }}
                   onKeyDown={(e) => e.key === 'Enter' && applyPromo()}
                 />
                 <button
                   className="h-9 px-3 rounded-lg border border-slate-200 bg-surface-container hover:bg-surface-container-high text-on-surface text-[12px] font-medium transition-colors shrink-0"
                   onClick={applyPromo}
+                  disabled={checking}
                   type="button"
                 >
-                  {promo && promo.code === promoInput.trim().toUpperCase() ? 'Applied' : 'Apply'}
+                  {checking ? 'Checking…' : promo ? 'Applied' : 'Apply'}
                 </button>
               </div>
               {promo && (
                 <div className="flex items-center justify-between text-tertiary text-[11px] px-0.5 animate-fade-in">
                   <span>
-                    Code <strong>{promo.code}</strong> applied ({Math.round(promo.rate * 100)}% off)
+                    Code <strong>{promo.code}</strong> applied ({promo.percent}% off)
                   </span>
                   <span className="font-semibold">-{money(discount)}</span>
                 </div>
@@ -186,7 +201,7 @@ export default function TicketPanel({ tiers, onCheckout, onJoinWaitlist }) {
 
             <button
               className="w-full h-11 rounded-lg bg-on-surface hover:bg-primary text-white font-medium text-[13px] tracking-wide transition-colors flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-on-surface"
-              onClick={() => onCheckout({ count, total })}
+              onClick={checkout}
               disabled={count === 0}
               type="button"
             >

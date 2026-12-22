@@ -2,11 +2,12 @@ import {
   addDoc,
   collection,
   doc,
-  getDoc,
+  limit,
   getDocs,
   onSnapshot,
   query,
   serverTimestamp,
+  Timestamp,
   updateDoc,
   where,
   writeBatch,
@@ -45,15 +46,15 @@ export function toPublicEvent(e) {
     title: e.title,
     category: e.category,
     date: formatStart(e.startsAt),
-    city: e.venue,
+    startsAt: e.startsAt,
+    city: e.city || null,
+    location: e.city ? `${e.venue}, ${e.city}` : e.venue,
     price: e.price,
-    soldOut: false,
     image: eventImage(e),
     details: {
       venue: e.venue,
-      venueFull: e.venue,
+      venueFull: e.city ? `${e.venue}, ${e.city}` : e.venue,
       organizer: e.organization || e.organizerName ? { initials: initials(e.organization || e.organizerName), name: e.organization || e.organizerName } : null,
-      tiers: [{ id: 'standard', name: 'Standard Pass', price: e.price, max: 10 }],
       description: e.description,
     },
   }
@@ -81,17 +82,15 @@ export const watchMyEvents = (uid, cb, onError) =>
 export const watchEvent = (id, cb, onError) =>
   onSnapshot(doc(db, 'events', id), (snap) => cb(snap.exists() ? { id: snap.id, ...snap.data() } : null), onError)
 
-export async function getEventById(id) {
-  const snap = await getDoc(doc(db, 'events', id))
-  return snap.exists() ? { id: snap.id, ...snap.data() } : null
-}
-
 // ---- Organizer: create / edit / delete (UC5) ----
 const eventFields = (form) => ({
   title: form.title.trim(),
   category: form.category,
   startsAt: form.datetime,
   venue: form.venue.trim(),
+  city: form.city.trim(),
+  // Without a deadline, tickets can be cancelled until the event starts.
+  cancelUntil: Timestamp.fromDate(new Date(form.cancelUntil || form.datetime)),
   description: form.description.trim(),
   capacity: Math.round(Number(form.capacity)),
   price: Math.max(0, Math.round(Number(form.price) * 100) / 100 || 0),
@@ -149,12 +148,62 @@ export async function deleteEvent(user, event) {
       query(collection(db, 'discountCodes'), where('eventId', '==', event.id), where('organizerId', '==', event.organizerId ?? user.uid)),
     ),
   ])
+  // Buyers still need the event for their tickets, so it can only be cancelled.
+  if (types.docs.some((d) => d.data().sold > 0)) throw new Error('People have tickets for this event. Cancel it instead of deleting it.')
   const batch = writeBatch(db)
   types.docs.forEach((d) => batch.delete(d.ref))
   codes.docs.forEach((d) => batch.delete(d.ref))
   batch.delete(doc(db, 'events', event.id))
   await batch.commit()
   await deletePoster(event.posterPath)
+}
+
+// ---- Cancel a live event (UC8), or remove it as an admin ----
+const CHUNK = 200
+
+/** Cancel every valid ticket of a cancelled event, in batches. Safe to run again if it was interrupted. */
+export async function cancelEventTickets(event) {
+  const valid = query(
+    collection(db, 'tickets'),
+    where('eventId', '==', event.id),
+    where('organizerId', '==', event.organizerId),
+    where('status', '==', 'valid'),
+    limit(CHUNK),
+  )
+  let failures = 0
+  for (;;) {
+    const { docs } = await getDocs(valid)
+    if (docs.length === 0) return
+    const batch = writeBatch(db)
+    docs.forEach((d) => batch.update(d.ref, { status: 'cancelled', cancelledBy: 'event', cancelledAt: serverTimestamp() }))
+    try {
+      await batch.commit()
+    } catch (err) {
+      // The email function cancels tickets too; if it got to one of these first, look again.
+      if (++failures === 3) throw err
+    }
+  }
+}
+
+/** Close the event first, so nobody can buy while its tickets are being cancelled. */
+export async function cancelEvent(user, event, reason) {
+  const batch = writeBatch(db)
+  batch.update(doc(db, 'events', event.id), {
+    status: 'cancelled',
+    cancelReason: reason,
+    cancelledBy: user.uid,
+    cancelledAt: serverTimestamp(),
+  })
+  if (user.role === 'admin')
+    batch.set(auditRef(), {
+      type: 'remove',
+      text: `Removed “${event.title}”: ${reason}`,
+      actorId: user.uid,
+      actorName: user.name,
+      createdAt: serverTimestamp(),
+    })
+  await batch.commit()
+  await cancelEventTickets(event)
 }
 
 /** Keep the event's "from" price (shown on Discover) in step with its cheapest ticket type on sale. */

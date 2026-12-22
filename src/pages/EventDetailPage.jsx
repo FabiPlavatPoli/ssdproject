@@ -1,49 +1,58 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import Page from '../components/Page'
-import { Link, useParams } from 'react-router-dom'
-import { getEvent, getEventDetails } from '../data/events'
-import { getEventById, toPublicEvent } from '../services/events'
-import { getTicketTypes, toTiers } from '../services/ticketTypes'
+import { getEventDetails } from '../data/events'
+import { toPublicEvent, watchEvent } from '../services/events'
+import { toTiers, watchTicketTypes } from '../services/ticketTypes'
+import { placeOrder } from '../services/orders'
+import { joinWaitlist, leaveWaitlist, watchMyWaitlist } from '../services/waitlist'
+import { authErrorMessage } from '../auth/roles'
+import { useAuth } from '../auth/useAuth'
 import Icon from '../components/Icon'
 import Toast from '../components/Toast'
+import { useNow } from '../hooks/useNow'
 import { useToast } from '../hooks/useToast'
+import CheckoutModal from '../components/CheckoutModal'
 import EventInfo from '../components/event/EventInfo'
 import TicketPanel from '../components/event/TicketPanel'
 import BookingConfirmedModal from '../components/event/BookingConfirmedModal'
 import JoinWaitlistModal from '../components/event/JoinWaitlistModal'
 
-const randomDigits = (n) => String(Math.floor(Math.random() * 10 ** n)).padStart(n, '0')
-
+/** Event page with live availability, checkout (UC2) and waiting list (UC4). */
 export default function EventDetailPage() {
   const { id } = useParams()
-  const sample = getEvent(id)
-  const [remote, setRemote] = useState({ id: null, event: null })
+  const { user } = useAuth()
+  const uid = user?.uid
+  const navigate = useNavigate()
+  const location = useLocation()
+  const [loaded, setLoaded] = useState({ id: null, event: null })
+  const [types, setTypes] = useState({ id: null, list: [] })
+  const [waitlist, setWaitlist] = useState([])
+  const [cart, setCart] = useState(null)
   const [order, setOrder] = useState(null)
   const [waitlistTier, setWaitlistTier] = useState(null)
   const [toast, showToast] = useToast()
+  const now = useNow()
 
-  // Not a sample event → look it up in Firestore (rules only expose approved events publicly).
+  // Rules only expose approved and cancelled events publicly, so a refused read also means "not found".
+  useEffect(
+    () =>
+      watchEvent(
+        id,
+        (e) => setLoaded({ id, event: ['approved', 'cancelled'].includes(e?.status) ? e : null }),
+        () => setLoaded({ id, event: null }),
+      ),
+    [id],
+  )
+  useEffect(() => watchTicketTypes(id, (list) => setTypes({ id, list }), () => setTypes({ id, list: [] })), [id])
   useEffect(() => {
-    if (sample) return
-    let cancelled = false
-    Promise.all([getEventById(id), getTicketTypes(id).catch(() => [])])
-      .then(([e, types]) => {
-        if (cancelled) return
-        if (!e || e.status !== 'approved') return setRemote({ id, event: null })
-        const publicEvent = toPublicEvent(e)
-        const tiers = toTiers(types)
-        if (tiers.length) publicEvent.details.tiers = tiers
-        setRemote({ id, event: publicEvent })
-      })
-      .catch(() => !cancelled && setRemote({ id, event: null }))
-    return () => {
-      cancelled = true
-    }
-  }, [id, sample])
+    if (uid) return watchMyWaitlist(uid, setWaitlist, () => setWaitlist([]))
+  }, [uid])
 
-  const event = sample ?? (remote.id === id ? remote.event : undefined)
+  const tiers = useMemo(() => toTiers(types.list), [types])
+  const waitingFor = useMemo(() => new Set(uid ? waitlist.map((w) => w.ticketTypeId) : []), [uid, waitlist])
 
-  if (event === undefined) {
+  if (loaded.id !== id || types.id !== id) {
     return (
       <Page className="py-24 flex justify-center">
         <span className="w-6 h-6 rounded-full border-2 border-slate-200 border-t-primary animate-spin" aria-label="Loading" />
@@ -51,7 +60,7 @@ export default function EventDetailPage() {
     )
   }
 
-  if (!event) {
+  if (!loaded.event) {
     return (
       <Page className="text-center py-16">
         <h1 className="font-headline text-[22px] font-bold text-slate-900 mb-2">Event not found</h1>
@@ -63,19 +72,34 @@ export default function EventDetailPage() {
     )
   }
 
+  const event = toPublicEvent(loaded.event)
   const details = getEventDetails(event)
+  const started = new Date(loaded.event.startsAt) <= now
 
-  const checkout = ({ count, total }) =>
-    setOrder({
-      count,
-      total,
-      orderId: `EP-${new Date().getFullYear()}-${randomDigits(5)}`,
-      passCode: `EP-${randomDigits(4)}`,
-    })
+  // Browsing is public; buying and queueing need an account. Login brings the user back here.
+  const withAccount = (action) => (arg) => (user ? action(arg) : navigate('/login', { state: { from: location.pathname } }))
 
-  const confirmWaitlist = ({ position }) => {
-    setWaitlistTier(null)
-    showToast(`You're #${position} on the ${waitlistTier.name} waitlist.`)
+  const pay = async () => {
+    const placed = await placeOrder(user, id, cart.quantities, cart.discount?.code ?? null)
+    setCart(null)
+    setOrder(placed)
+    // The buyer no longer needs a place in the queue for what they just bought.
+    Object.keys(cart.quantities)
+      .filter((typeId) => waitingFor.has(typeId))
+      .forEach((typeId) => leaveWaitlist(typeId, user.uid).catch(() => {}))
+  }
+
+  const confirmWaitlist = async () => {
+    const tier = waitlistTier
+    try {
+      await joinWaitlist(user, loaded.event, tier)
+      showToast(`You're on the ${tier.name} waitlist.`)
+    } catch (err) {
+      // The rules only refuse this when a place was freed in the meantime.
+      showToast(err?.code === 'permission-denied' ? `${tier.name} isn't sold out any more.` : authErrorMessage(err), 'error')
+    } finally {
+      setWaitlistTier(null)
+    }
   }
 
   return (
@@ -94,17 +118,28 @@ export default function EventDetailPage() {
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
         <EventInfo event={event} details={details} />
-        <TicketPanel key={event.id} tiers={details.tiers} onCheckout={checkout} onJoinWaitlist={setWaitlistTier} />
+        <TicketPanel
+          key={`${event.id}:${order?.id}`} // start empty again after an order
+          eventId={event.id}
+          tiers={tiers}
+          closedReason={
+            loaded.event.status === 'cancelled'
+              ? `This event was cancelled.${loaded.event.cancelReason ? ` Reason: ${loaded.event.cancelReason}` : ''}`
+              : started
+                ? 'This event has started, so tickets are no longer on sale.'
+                : null
+          }
+          signedIn={!!user}
+          waitingFor={waitingFor}
+          onCheckout={withAccount(setCart)}
+          onJoinWaitlist={withAccount(setWaitlistTier)}
+        />
       </div>
 
+      {cart && <CheckoutModal event={event} cart={cart} onClose={() => setCart(null)} onConfirm={pay} />}
       <BookingConfirmedModal order={order} event={event} details={details} onClose={() => setOrder(null)} />
       {waitlistTier && (
-        <JoinWaitlistModal
-          tier={waitlistTier}
-          ahead={details.waitlistAhead}
-          onClose={() => setWaitlistTier(null)}
-          onConfirm={confirmWaitlist}
-        />
+        <JoinWaitlistModal tier={waitlistTier} email={user?.email} onClose={() => setWaitlistTier(null)} onConfirm={confirmWaitlist} />
       )}
       <Toast {...toast} />
     </Page>
