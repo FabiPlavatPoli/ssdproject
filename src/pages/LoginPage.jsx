@@ -9,6 +9,7 @@ const inputBase =
 const inputOk = 'border-slate-200 focus:border-primary focus:ring-primary'
 const inputErr = 'border-rose-400 focus:border-rose-500 focus:ring-rose-500'
 const labelClass = 'block text-xs font-semibold text-slate-700'
+const PHONE_RE = /^\+?[0-9 ().-]{7,20}$/
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
 function Field({ id, label, aside, error, children }) {
@@ -52,7 +53,7 @@ export default function LoginPage() {
 
   const [mode, setMode] = useState('register') // register | signin
   const [role, setRole] = useState('organizer')
-  const [form, setForm] = useState({ name: '', email: '', organization: '', password: '' })
+  const [form, setForm] = useState({ name: '', email: '', organization: '', phone: '', password: '' })
   const [showPassword, setShowPassword] = useState(false)
   const [errors, setErrors] = useState({})
   const [formError, setFormError] = useState('')
@@ -82,6 +83,7 @@ export default function LoginPage() {
     if (isRegister && !form.name.trim()) e.name = 'Enter your full name.'
     if (!EMAIL_RE.test(form.email.trim())) e.email = 'Enter a valid email address.'
     if (needsOrg && !form.organization.trim()) e.organization = 'Organizers need an organization or club.'
+    if (needsOrg && !PHONE_RE.test(form.phone.trim())) e.phone = 'Enter a valid phone number.'
     if (isRegister && form.password.length < 8) e.password = 'Use at least 8 characters.'
     if (!isRegister && !form.password) e.password = 'Enter your password.'
     setErrors(e)
@@ -110,12 +112,14 @@ export default function LoginPage() {
 
   const google = () => {
     setNotice('')
-    // New organizer accounts still need their organization, even with Google.
-    if (needsOrg && !form.organization.trim()) {
-      setErrors({ organization: 'Enter your organization first, then continue with Google.' })
-      return
+    // New organizer accounts still need their organization and phone, even with Google.
+    if (needsOrg) {
+      const e = {}
+      if (!form.organization.trim()) e.organization = 'Enter your organization first, then continue with Google.'
+      if (!PHONE_RE.test(form.phone.trim())) e.phone = 'Enter your phone number first, then continue with Google.'
+      if (Object.keys(e).length) return setErrors(e)
     }
-    run(() => signInWithGoogle({ role: isRegister ? role : 'attendee', organization: form.organization }))
+    run(() => signInWithGoogle({ role: isRegister ? role : 'attendee', organization: form.organization, phone: form.phone }))
   }
 
   const ctaText = isRegister ? (role === 'organizer' ? 'Create organizer account' : 'Create attendee account') : 'Sign in'
@@ -270,6 +274,25 @@ export default function LoginPage() {
                   value={form.organization}
                   onChange={set('organization')}
                   className={`${inputBase} ${errors.organization ? inputErr : inputOk}`}
+                />
+              </Field>
+            )}
+
+            {needsOrg && (
+              <Field
+                id="input-phone"
+                label="Contact phone"
+                aside={<span className="text-[11px] text-slate-400">Required</span>}
+                error={errors.phone}
+              >
+                <input
+                  id="input-phone"
+                  type="tel"
+                  autoComplete="tel"
+                  placeholder="e.g. +40 712 345 678"
+                  value={form.phone}
+                  onChange={set('phone')}
+                  className={`${inputBase} ${errors.phone ? inputErr : inputOk}`}
                 />
               </Field>
             )}
