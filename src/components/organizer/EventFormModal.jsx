@@ -18,6 +18,15 @@ function storageMessage(err) {
   return authErrorMessage(err)
 }
 
+/** The saved deadline, or '' when it is just the default (start of the event). */
+function savedDeadline(event) {
+  const value = event?.cancelUntil ? toLocalInput(event.cancelUntil.toDate()) : ''
+  return value === event?.startsAt ? '' : value
+}
+
+/** Date → the local "YYYY-MM-DDTHH:MM" string a datetime-local input needs. */
+const toLocalInput = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16)
+
 /**
  * Create (UC5) or edit (UC5) an event. Mount only while open so the form resets each time.
  * `event` given → edit mode, prefilled.
@@ -29,6 +38,8 @@ export default function EventFormModal({ event, onClose, onSubmit }) {
     category: event?.category ?? CATEGORY_OPTIONS[0].id,
     datetime: event?.startsAt ?? '',
     venue: event?.venue ?? '',
+    city: event?.city ?? '',
+    cancelUntil: savedDeadline(event),
     capacity: event?.capacity != null ? String(event.capacity) : '',
     price: event?.price != null ? String(event.price) : '0',
     description: event?.description ?? '',
@@ -68,6 +79,7 @@ export default function EventFormModal({ event, onClose, onSubmit }) {
   const submit = async (e) => {
     e.preventDefault()
     if (!editing && new Date(form.datetime) <= new Date()) return setError('Pick a date in the future.')
+    if (form.cancelUntil && form.cancelUntil > form.datetime) return setError('The cancellation deadline must be before the event starts.')
     if (Number(form.capacity) < 1) return setError('Capacity must be at least 1.')
     setSubmitting(true)
     try {
@@ -156,6 +168,17 @@ export default function EventFormModal({ event, onClose, onSubmit }) {
             <div>
               <label className={labelClass} htmlFor="ev-date">Date and time</label>
               <input id="ev-date" className={fieldClass} type="datetime-local" required value={form.datetime} onChange={set('datetime')} />
+            </div>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className={labelClass} htmlFor="ev-city">City</label>
+              <input id="ev-city" className={fieldClass} placeholder="e.g. Timișoara" required maxLength={60} value={form.city} onChange={set('city')} />
+            </div>
+            <div>
+              <label className={labelClass} htmlFor="ev-cancel">Cancellation deadline (optional)</label>
+              <input id="ev-cancel" className={fieldClass} type="datetime-local" max={form.datetime} value={form.cancelUntil} onChange={set('cancelUntil')} />
+              <p className="text-[11px] text-slate-400 mt-1">Leave empty to allow cancelling until the start.</p>
             </div>
           </div>
           <div>

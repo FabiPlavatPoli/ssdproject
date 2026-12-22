@@ -2,11 +2,11 @@ import {
   addDoc,
   collection,
   doc,
-  getDoc,
   getDocs,
   onSnapshot,
   query,
   serverTimestamp,
+  Timestamp,
   updateDoc,
   where,
   writeBatch,
@@ -45,15 +45,15 @@ export function toPublicEvent(e) {
     title: e.title,
     category: e.category,
     date: formatStart(e.startsAt),
-    city: e.venue,
+    startsAt: e.startsAt,
+    city: e.city || null,
+    location: e.city ? `${e.venue}, ${e.city}` : e.venue,
     price: e.price,
-    soldOut: false,
     image: eventImage(e),
     details: {
       venue: e.venue,
-      venueFull: e.venue,
+      venueFull: e.city ? `${e.venue}, ${e.city}` : e.venue,
       organizer: e.organization || e.organizerName ? { initials: initials(e.organization || e.organizerName), name: e.organization || e.organizerName } : null,
-      tiers: [{ id: 'standard', name: 'Standard Pass', price: e.price, max: 10 }],
       description: e.description,
     },
   }
@@ -81,17 +81,15 @@ export const watchMyEvents = (uid, cb, onError) =>
 export const watchEvent = (id, cb, onError) =>
   onSnapshot(doc(db, 'events', id), (snap) => cb(snap.exists() ? { id: snap.id, ...snap.data() } : null), onError)
 
-export async function getEventById(id) {
-  const snap = await getDoc(doc(db, 'events', id))
-  return snap.exists() ? { id: snap.id, ...snap.data() } : null
-}
-
 // ---- Organizer: create / edit / delete (UC5) ----
 const eventFields = (form) => ({
   title: form.title.trim(),
   category: form.category,
   startsAt: form.datetime,
   venue: form.venue.trim(),
+  city: form.city.trim(),
+  // Without a deadline, tickets can be cancelled until the event starts.
+  cancelUntil: Timestamp.fromDate(new Date(form.cancelUntil || form.datetime)),
   description: form.description.trim(),
   capacity: Math.round(Number(form.capacity)),
   price: Math.max(0, Math.round(Number(form.price) * 100) / 100 || 0),
