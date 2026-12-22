@@ -1,3 +1,32 @@
+# EventPulse
+
+Event ticketing app: React + Vite, Firebase (Auth, Firestore, Storage, Hosting).
+
+## Run it locally, without touching the real Firebase project
+
+Needs Node and Java 21+ (for the Firebase emulators).
+
+```bash
+npm install
+npm run emulators   # terminal 1
+npm run seed        # terminal 2: demo accounts and events, see scripts/seed-emulator.mjs
+npm run dev:local   # terminal 2
+```
+
+`npm run dev` uses the real project instead. `npm test` starts its own emulators, so stop `npm run emulators` first.
+
+After changing `firestore.rules`, deploy them: `npx firebase deploy --only firestore:rules`.
+
+## Ticket data
+
+| Collection | Document id | Notes |
+| --- | --- | --- |
+| `orders` | auto | One per checkout. Never changes after creation. |
+| `tickets` | `TKT-XXXXX-XXXXX` | The id is the QR code content. `status`: `valid`, `used` or `cancelled`. |
+| `waitlist` | `<ticketTypeId>_<uid>` | Queue order is `createdAt`. `status`: `waiting` or `notified` (with `claimUntil`). |
+
+---
+
 # React + Vite
 
 This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
