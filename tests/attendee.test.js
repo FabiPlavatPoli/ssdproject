@@ -1,39 +1,15 @@
 // UC2 + UC4 against the Firebase emulators, using the app's own services and firestore.rules. Run: npm test
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { createUserWithEmailAndPassword, signInWithEmailAndPassword } from 'firebase/auth'
 import { collection, doc, getDoc, getDocs, query, setDoc, Timestamp, updateDoc, where, writeBatch } from 'firebase/firestore'
-import { auth, db } from '../src/firebase'
+import { db } from '../src/firebase'
+import { accounts, seed } from './emulator'
 import { findDiscount, placeOrder } from '../src/services/orders'
 import { cancelTicket } from '../src/services/tickets'
 import { addDiscountCode } from '../src/services/discountCodes'
 import { submitEvent, updateEvent } from '../src/services/events'
 import { joinWaitlist, leaveWaitlist } from '../src/services/waitlist'
 
-const REST = 'http://127.0.0.1:8080/v1/projects/demo-ssd/databases/(default)/documents'
-const PASSWORD = 'test-only-password'
-const people = {}
-
-/** Write as the emulator's owner, bypassing the rules (test setup only). */
-async function seed(path, data) {
-  const encode = (v) =>
-    v === null ? { nullValue: null }
-    : typeof v === 'boolean' ? { booleanValue: v }
-    : v instanceof Date ? { timestampValue: v.toISOString() }
-    : Number.isInteger(v) ? { integerValue: v }
-    : typeof v === 'number' ? { doubleValue: v }
-    : { stringValue: v }
-  const res = await fetch(`${REST}/${path}`, {
-    method: 'PATCH',
-    headers: { Authorization: 'Bearer owner', 'Content-Type': 'application/json' },
-    body: JSON.stringify({ fields: Object.fromEntries(Object.entries(data).map(([k, v]) => [k, encode(v)])) }),
-  })
-  if (!res.ok) throw new Error(await res.text())
-}
-
-async function as(name) {
-  await signInWithEmailAndPassword(auth, `${name}@example.test`, PASSWORD)
-  return people[name]
-}
+let as
 
 const day = 86400000
 const sold = async (id) => (await getDoc(doc(db, 'ticketTypes', id))).data().sold
@@ -47,12 +23,7 @@ const type = { eventId: 'e1', organizerId: 'org', name: 'Standard', price: 9.99,
 const code = { eventId: 'e1', organizerId: 'org', code: 'HALF', percent: 50, maxUses: 1, used: 0, active: true, expiresAt: null }
 
 beforeAll(async () => {
-  for (const name of ['ana', 'bob', 'olga']) {
-    const email = `${name}@example.test`
-    const { user } = await createUserWithEmailAndPassword(auth, email, PASSWORD)
-    people[name] = { uid: user.uid, name, email }
-    await seed(`users/${user.uid}`, { name, email, role: name === 'olga' ? 'organizer' : 'attendee', organization: null, blocked: false })
-  }
+  ;({ as } = await accounts('attendee', { ana: 'attendee', bob: 'attendee', olga: 'organizer' }))
 })
 
 beforeEach(async () => {
@@ -92,6 +63,7 @@ describe('buying (UC2)', () => {
     const ana = await as('ana')
     const results = await Promise.allSettled([1, 2, 3].map(() => placeOrder(ana, 'e1', { vip: 1 })))
     expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1)
+    for (const r of results.filter((x) => x.status === 'rejected')) expect(r.reason.message).toContain('sold out')
     expect(await sold('vip')).toBe(1)
   })
 

@@ -32,7 +32,7 @@ async function account(role) {
   const created = await call('signUp')
   const uid = created.localId ?? (await call('signInWithPassword')).localId
   const name = `Demo ${role}`
-  await put(`users/${uid}`, { name, email, role, organization: role === 'organizer' ? 'Demo Club' : null, blocked: false, createdAt: new Date() })
+  await put(`users/${uid}`, { name, email, role, organization: role === 'organizer' ? 'Demo Club' : null, phone: role === 'organizer' ? '+40 700 000 000' : null, blocked: false, createdAt: new Date() })
   return uid
 }
 
@@ -43,10 +43,10 @@ const inDays = (n, hour) => {
 }
 const local = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16)
 
-const [organizerId] = await Promise.all(['organizer', 'attendee', 'admin'].map(account))
+const [organizerId, attendeeId] = await Promise.all(['organizer', 'attendee', 'admin'].map(account))
 
 const events = [
-  ['jazz', 'Jazz Under the Stars', 'arts', 'Iași', 5, [['Standard', 10, 50, 0], ['VIP', 35.5, 3, 1], ['Student', 5, 20, 20]]],
+  ['jazz', 'Jazz Under the Stars', 'arts', 'Iași', 5, [['Standard', 10, 50, 0], ['VIP', 35.5, 3, 1], ['Student', 5, 20, 0]]],
   ['hack', 'RoboPulse Hackathon', 'tech', 'Timișoara', 12, [['Free pass', 0, 100, 0]]],
   ['rock', 'Indie Rock Night', 'music', 'Bucharest', 45, [['Standard', 8.5, 30, 30]]],
 ]
@@ -60,5 +60,11 @@ for (const [id, title, category, city, days, types] of events) {
   for (const [i, [name, price, quantity, sold]] of types.entries())
     await put(`ticketTypes/${id}-${i}`, { eventId: id, organizerId, name, price, quantity, sold, perOrderMax: 5, active: true, order: i, createdAt: new Date() })
 }
+// One ticket that is already sold, to try check-in with.
+await put('tickets/TKT-DEM22-DEM22', {
+  orderId: 'demo', userId: attendeeId, holderName: 'Demo attendee', holderEmail: 'attendee@example.test', eventId: 'jazz',
+  eventTitle: 'Jazz Under the Stars', eventStartsAt: local(inDays(5, 20)), eventVenue: 'Main hall', eventPosterUrl: null, eventCategory: 'arts',
+  organizerId, ticketTypeId: 'jazz-1', ticketTypeName: 'VIP', price: 35.5, paid: 35.5, status: 'valid', createdAt: new Date(),
+})
 await put('discountCodes/jazz_HALF', { eventId: 'jazz', organizerId, code: 'HALF', percent: 50, maxUses: 5, used: 0, active: true, expiresAt: inDays(30, 23), createdAt: new Date() })
-console.log(`Seeded ${events.length} events and the accounts attendee@, organizer@ and admin@example.test (password in this file).`)
+console.log(`Seeded ${events.length} events and the accounts attendee@, organizer@ and admin@example.test (password in this file). Demo ticket: TKT-DEM22-DEM22`)
