@@ -1,29 +1,36 @@
+import { Link } from 'react-router-dom'
+import { btnSm } from './ui'
 import Icon from './Icon'
 import OverflowMenu from './OverflowMenu'
 
-export default function TicketCard({ ticket, leaving = false, index = 0, onViewQr, onCancel, onLeaveWaitlist, showToast }) {
-  const isWaitlist = ticket.type === 'waitlist'
+const STATUS = {
+  valid: { label: 'Valid', className: 'bg-emerald-50 text-emerald-700 ring-emerald-200/70' },
+  used: { label: 'Used', className: 'bg-slate-100 text-slate-600 ring-slate-200' },
+  cancelled: { label: 'Cancelled', className: 'bg-rose-50 text-rose-700 ring-rose-200/70' },
+}
+const chip = 'px-2.5 py-1 rounded-full text-[11px] font-semibold ring-1'
 
-  const menuItems = isWaitlist
+/** One ticket, or one waiting-list entry when `waitlist` is set. */
+export default function TicketCard({ ticket, waitlist = false, index = 0, onViewQr, onCancel, onLeaveWaitlist }) {
+  const status = STATUS[ticket.status] ?? STATUS.valid
+  const faded = waitlist || ticket.past || ticket.status !== 'valid'
+
+  const menuItems = waitlist
     ? [{ label: 'Leave waitlist', icon: 'logout', danger: true, onClick: () => onLeaveWaitlist(ticket) }]
-    : [
-        { label: 'Download PDF', icon: 'download', onClick: () => showToast('Downloading pass PDF...') },
-        { label: 'Add to Apple Wallet', icon: 'wallet', onClick: () => showToast('Added pass to Apple Wallet') },
-        { label: 'Cancel ticket', icon: 'cancel', danger: true, onClick: () => onCancel(ticket) },
-      ]
+    : ticket.canCancel
+      ? [{ label: 'Cancel ticket', icon: 'cancel', danger: true, onClick: () => onCancel(ticket) }]
+      : []
 
   return (
     <div
-      className={`group bg-white rounded-xl border border-slate-200 hover:border-slate-300 hover:shadow-md transition-all duration-300 flex items-stretch animate-rise-in ${
-        leaving ? 'opacity-0 scale-[0.98] -translate-x-3 pointer-events-none' : ''
-      }`}
+      className="group bg-white rounded-xl border border-slate-200 hover:border-slate-300 hover:shadow-md transition-all duration-300 flex items-stretch animate-rise-in"
       style={{ animationDelay: `${index * 60}ms` }}
     >
       <div className="w-24 sm:w-36 shrink-0 overflow-hidden rounded-l-xl bg-slate-100">
         <img
           src={ticket.image}
           alt=""
-          className={`w-full h-full object-cover transition-transform duration-500 group-hover:scale-105 ${isWaitlist ? 'grayscale-[40%]' : ''}`}
+          className={`w-full h-full object-cover transition-transform duration-500 group-hover:scale-105 ${faded ? 'grayscale-[60%]' : ''}`}
         />
       </div>
 
@@ -38,30 +45,33 @@ export default function TicketCard({ ticket, leaving = false, index = 0, onViewQ
         </div>
 
         <div className="flex items-center gap-2 shrink-0 flex-wrap">
-          {isWaitlist ? (
-            <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-700 ring-1 ring-amber-200/70 flex items-center gap-1">
-              <Icon name="hourglass_top" className="text-[13px]" />
-              Waitlist · #{ticket.position}
-            </span>
+          <span className="text-[12px] text-slate-500">{ticket.tier}</span>
+          {waitlist ? (
+            ticket.canClaim ? (
+              <Link to={`/events/${ticket.eventId}`} className={btnSm.primary}>
+                Buy by {ticket.claimUntil.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}
+              </Link>
+            ) : (
+              <span className={`${chip} bg-amber-50 text-amber-700 ring-amber-200/70 flex items-center gap-1`}>
+                <Icon name="hourglass_top" className="text-[13px]" />
+                {ticket.status === 'notified' ? 'Offer expired' : 'Waiting'}
+              </span>
+            )
           ) : (
             <>
-              <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200/70">
-                {ticket.tier}
-              </span>
-              <button
-                type="button"
-                onClick={() => onViewQr(ticket)}
-                className="h-8 px-3 rounded-lg bg-primary hover:bg-on-primary-fixed-variant text-white text-[12px] font-medium flex items-center gap-1.5 shadow-sm whitespace-nowrap"
-              >
-                {/* Wrapped: the Google Fonts icon CSS would override `hidden` on the icon itself */}
-                <span className="hidden sm:flex">
-                  <Icon name="qr_code_2" className="text-[16px]" />
-                </span>
-                View QR
-              </button>
+              <span className={`${chip} ${status.className}`}>{status.label}</span>
+              {ticket.status === 'valid' && (
+                <button type="button" onClick={() => onViewQr(ticket)} className={btnSm.primary}>
+                  {/* Wrapped: the Google Fonts icon CSS would override `hidden` on the icon itself */}
+                  <span className="hidden sm:flex">
+                    <Icon name="qr_code_2" className="text-[16px]" />
+                  </span>
+                  View QR
+                </button>
+              )}
             </>
           )}
-          <OverflowMenu items={menuItems} label={`More actions for ${ticket.title}`} />
+          {menuItems.length > 0 && <OverflowMenu items={menuItems} label={`More actions for ${ticket.title}`} />}
         </div>
       </div>
     </div>
