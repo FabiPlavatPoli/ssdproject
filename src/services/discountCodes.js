@@ -6,6 +6,7 @@ import {
   query,
   serverTimestamp,
   setDoc,
+  Timestamp,
   updateDoc,
   where,
 } from 'firebase/firestore'
@@ -31,7 +32,7 @@ export const watchDiscountCodes = (user, eventId, cb, onError) =>
     onError,
   )
 
-export function addDiscountCode(user, event, { code, percent, maxUses }) {
+export function addDiscountCode(user, event, { code, percent, maxUses, expires }) {
   const normalized = normalizeCode(code)
   return setDoc(doc(db, 'discountCodes', `${event.id}_${normalized}`), {
     eventId: event.id,
@@ -39,6 +40,8 @@ export function addDiscountCode(user, event, { code, percent, maxUses }) {
     code: normalized,
     percent: Math.round(Number(percent)),
     maxUses: maxUses ? Math.round(Number(maxUses)) : null,
+    // Valid through the end of the chosen day.
+    expiresAt: expires ? Timestamp.fromDate(new Date(`${expires}T23:59:59`)) : null,
     used: 0,
     active: true,
     createdAt: serverTimestamp(),

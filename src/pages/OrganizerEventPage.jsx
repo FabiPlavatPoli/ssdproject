@@ -171,6 +171,8 @@ export default function OrganizerEventPage() {
             {[
               ['Date', formatStart(event.startsAt)],
               ['Venue', event.venue],
+              ['City', event.city || 'Not set'],
+              ['Cancel until', event.cancelUntil ? event.cancelUntil.toDate().toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : 'Event start'],
               ['Category', categoryLabel(event.category)],
               ['Capacity', `${event.capacity} seats`],
               ['From', event.price > 0 ? `$${Number(event.price).toFixed(2)}` : 'Free'],
