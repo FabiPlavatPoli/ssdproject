@@ -26,3 +26,7 @@ dist-ssr
 # Firebase
 .firebase/
 firebase-debug.log*
+
+# Local parameters written by the functions emulator
+functions/.env*
+functions/.secret.local

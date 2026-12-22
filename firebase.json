@@ -35,7 +35,8 @@
     ]
   },
   "firestore": {
-    "rules": "firestore.rules"
+    "rules": "firestore.rules",
+    "indexes": "firestore.indexes.json"
   },
   "storage": {
     "rules": "storage.rules"
@@ -51,7 +52,19 @@
       "port": 9199
     },
     "ui": {
-      "enabled": false
+      "enabled": true,
+      "port": 4000
+    },
+    "functions": {
+      "port": 5001
     }
+  },
+  "functions": {
+    "source": "functions",
+    "ignore": [
+      "node_modules",
+      ".git",
+      "*.log"
+    ]
   }
 }
