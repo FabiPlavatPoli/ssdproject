@@ -3,16 +3,16 @@ import { useLocation, useNavigate } from 'react-router-dom'
 import Page, { PageHeader } from '../components/Page'
 import StatCard from '../components/StatCard'
 import { btn } from '../components/ui'
-import { GATE_LOG } from '../data/organizer'
 import Icon from '../components/Icon'
 import Toast from '../components/Toast'
 import ConfirmModal from '../components/ConfirmModal'
 import { useToast } from '../hooks/useToast'
 import { useAuth } from '../auth/useAuth'
 import { authErrorMessage } from '../auth/roles'
-import { deleteEvent, submitEvent, watchMyEvents } from '../services/events'
+import { cancelEvent, deleteEvent, submitEvent, watchMyEvents } from '../services/events'
 import EventsTable from '../components/organizer/EventsTable'
 import EventFormModal from '../components/organizer/EventFormModal'
+import CancelEventModal from '../components/CancelEventModal'
 import LiveStatsDrawer from '../components/organizer/LiveStatsDrawer'
 
 export default function OrganizerPage() {
@@ -23,6 +23,7 @@ export default function OrganizerPage() {
   const [loading, setLoading] = useState(true)
   const [createOpen, setCreateOpen] = useState(false)
   const [deleteFor, setDeleteFor] = useState(null)
+  const [cancelFor, setCancelFor] = useState(null)
   const [statsEvent, setStatsEvent] = useState(null)
   const [toast, showToast] = useToast()
 
@@ -98,7 +99,8 @@ export default function OrganizerPage() {
       <EventsTable
         events={events}
         loading={loading}
-        onStats={(e) => setStatsEvent({ title: e.title, sold: 0, capacity: e.capacity })}
+        onStats={setStatsEvent}
+        onCancel={setCancelFor}
         onDelete={setDeleteFor}
         onCreate={() => setCreateOpen(true)}
       />
@@ -112,7 +114,18 @@ export default function OrganizerPage() {
           onConfirm={remove}
         />
       )}
-      <LiveStatsDrawer event={statsEvent} gateLog={GATE_LOG} onClose={() => setStatsEvent(null)} />
+      {cancelFor && (
+        <CancelEventModal
+          event={cancelFor}
+          onClose={() => setCancelFor(null)}
+          onConfirm={async (reason) => {
+            await cancelEvent(user, cancelFor, reason)
+            setCancelFor(null)
+            showToast(`“${cancelFor.title}” cancelled.`)
+          }}
+        />
+      )}
+      {statsEvent && <LiveStatsDrawer event={statsEvent} onClose={() => setStatsEvent(null)} />}
       <Toast {...toast} />
     </Page>
   )

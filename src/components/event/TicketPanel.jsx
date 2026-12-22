@@ -34,9 +34,9 @@ function Stepper({ value, onChange, max, label }) {
 }
 
 /** Ticket picker. `tiers` is live, so availability and prices can change while the user is choosing. */
-export default function TicketPanel({ eventId, tiers, started, signedIn, waitingFor, onCheckout, onJoinWaitlist }) {
-  const available = started ? [] : tiers.filter((t) => !t.soldOut)
-  const soldOut = started ? [] : tiers.filter((t) => t.soldOut)
+export default function TicketPanel({ eventId, tiers, closedReason, signedIn, waitingFor, onCheckout, onJoinWaitlist }) {
+  const available = closedReason ? [] : tiers.filter((t) => !t.soldOut)
+  const soldOut = closedReason ? [] : tiers.filter((t) => t.soldOut)
 
   const [qty, setQty] = useState({})
   const [promoInput, setPromoInput] = useState('')
@@ -78,9 +78,9 @@ export default function TicketPanel({ eventId, tiers, started, signedIn, waiting
           <h2 className="text-[15px] font-semibold text-slate-900">Tickets</h2>
         </div>
 
-        {(started || tiers.length === 0) && (
+        {(closedReason || tiers.length === 0) && (
           <p className="text-[13px] text-slate-500">
-            {started ? 'This event has started, so tickets are no longer on sale.' : 'Tickets aren’t on sale yet. Check back soon.'}
+            {closedReason ?? 'Tickets aren’t on sale yet. Check back soon.'}
           </p>
         )}
 

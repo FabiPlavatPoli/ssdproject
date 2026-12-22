@@ -1,12 +1,31 @@
+import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import Modal, { ModalHeader } from '../Modal'
 import { btn } from '../ui'
 import Icon from '../Icon'
+import { authErrorMessage } from '../../auth/roles'
+import { clock, eventStats, recentCheckIns } from '../../lib/eventStats'
+import { money } from '../../lib/pricing'
+import { watchEventTickets } from '../../services/tickets'
+import { watchTicketTypes } from '../../services/ticketTypes'
 
-export default function LiveStatsDrawer({ event, gateLog, onClose }) {
-  if (!event) return null
-  const pct = Math.round((event.sold / event.capacity) * 100)
-  const remaining = event.capacity - event.sold
+const heading = 'text-[12px] font-semibold text-slate-500 mb-2'
+
+/** UC7: live sales and attendance for one event. Mount only while open. */
+export default function LiveStatsDrawer({ event, onClose }) {
+  const [types, setTypes] = useState(null)
+  const [tickets, setTickets] = useState(null)
+  const [error, setError] = useState('')
+  const { id, organizerId } = event
+
+  useEffect(() => {
+    const fail = (err) => setError(authErrorMessage(err))
+    const subs = [watchTicketTypes(id, setTypes, fail), watchEventTickets({ id, organizerId }, setTickets, fail)]
+    return () => subs.forEach((unsubscribe) => unsubscribe())
+  }, [id, organizerId])
+
+  const stats = useMemo(() => (types && tickets ? eventStats(types, tickets) : null), [types, tickets])
+  const recent = useMemo(() => recentCheckIns(tickets ?? []).slice(0, 8), [tickets])
 
   return (
     <Modal open onClose={onClose} variant="drawer">
@@ -15,87 +34,83 @@ export default function LiveStatsDrawer({ event, gateLog, onClose }) {
           title="Live stats"
           subtitle={event.title}
           onClose={onClose}
-          icon={<div className="w-3 h-3 rounded-full bg-emerald-500 animate-ping" />}
+          icon={<div className="w-3 h-3 rounded-full bg-emerald-500 animate-pulse" />}
         />
-        <div className="p-space-lg space-y-space-md">
-          <div className="p-space-md rounded-xl bg-primary text-on-primary flex items-center justify-between gap-space-sm">
-            <div>
-              <div className="font-label-lg text-label-lg font-semibold">Check-in scanner</div>
-              <div className="font-body-sm text-body-sm text-white/80">
-                Scan tickets at the entrance
-              </div>
-            </div>
-            <Link
-              className="p-2.5 rounded-lg bg-surface-container-lowest text-primary hover:bg-surface-container transition-colors shrink-0"
-              to="/check-in"
-              aria-label="Open QR scanner"
-            >
-              <Icon name="qr_code_scanner" />
-            </Link>
+        {error ? (
+          <p className="p-6 text-[13px] text-rose-600" role="alert">
+            {error}
+          </p>
+        ) : !stats ? (
+          <div className="py-16 flex justify-center">
+            <span className="w-6 h-6 rounded-full border-2 border-slate-200 border-t-primary animate-spin" aria-label="Loading" />
           </div>
-
-          <div className="p-space-md rounded-xl bg-surface-container-low flex items-center gap-space-md">
-            <div className="relative w-20 h-20 shrink-0">
-              <svg className="w-20 h-20 -rotate-90" viewBox="0 0 36 36" aria-hidden="true">
-                <path
-                  className="text-surface-container"
-                  d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="3.5"
-                />
-                <path
-                  className="text-primary-container"
-                  d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeDasharray={`${pct}, 100`}
-                  strokeLinecap="round"
-                  strokeWidth="3.5"
-                />
-              </svg>
-              <div className="absolute inset-0 flex items-center justify-center font-headline-sm text-headline-sm text-on-surface">
-                {pct}%
-              </div>
-            </div>
-            <div>
-              <div className="font-label-lg text-label-lg text-on-surface font-semibold">
-                {pct >= 90 ? 'Almost sold out' : 'On sale'}
-              </div>
-              <p className="font-body-sm text-body-sm text-on-surface-variant">
-                {event.sold} of {event.capacity} sold · {remaining} left
-              </p>
-            </div>
-          </div>
-
-          <div>
-            <h4 className="font-label-md text-label-md text-on-surface uppercase tracking-wider mb-space-sm">
-              Recent check-ins
-            </h4>
-            <div className="space-y-space-xs font-body-sm text-body-sm">
-              {gateLog.map((g) => (
-                <div key={g.name} className="p-2.5 rounded-lg bg-surface-container-low flex items-center justify-between">
-                  <div>
-                    <div className="font-semibold text-on-surface">{g.name}</div>
-                    <div className="text-on-surface-variant text-[11px]">{g.detail}</div>
-                  </div>
-                  {g.valid ? (
-                    <span className="font-label-sm text-label-sm text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded-full font-semibold">
-                      VALID
-                    </span>
-                  ) : (
-                    <span className="font-label-sm text-label-sm text-error bg-error-container/40 px-2 py-0.5 rounded-full font-semibold">
-                      DUPLICATE
-                    </span>
-                  )}
+        ) : (
+          <div className="p-5 space-y-6">
+            <dl className="grid grid-cols-2 gap-3">
+              {[
+                ['Tickets sold', stats.sold],
+                ['Revenue', money(stats.revenue)],
+                ['Places left', stats.remaining],
+                ['Checked in', `${stats.checkedIn} of ${stats.sold}`],
+              ].map(([label, value]) => (
+                <div key={label} className="rounded-xl border border-slate-200 p-3.5">
+                  <dt className="text-[12px] text-slate-500">{label}</dt>
+                  <dd key={value} className="text-[20px] font-bold text-slate-900 tracking-tight mt-0.5 animate-pop origin-left">
+                    {value}
+                  </dd>
                 </div>
               ))}
-            </div>
+            </dl>
+
+            <section>
+              <h4 className={heading}>By ticket type</h4>
+              {stats.byType.length === 0 && <p className="text-[13px] text-slate-500">No ticket types yet.</p>}
+              <ul className="space-y-3.5">
+                {stats.byType.map((t) => (
+                  <li key={t.id}>
+                    <div className="flex justify-between gap-3 text-[13px]">
+                      <span className="font-medium text-slate-900 truncate">{t.name}</span>
+                      <span className="text-slate-500 shrink-0">
+                        {t.sold}/{t.capacity} · {money(t.revenue)}
+                      </span>
+                    </div>
+                    <div className="mt-1.5 h-1.5 rounded-full bg-slate-100 overflow-hidden">
+                      <div
+                        className="h-full rounded-full bg-primary transition-[width] duration-500"
+                        style={{ width: `${Math.min(100, (t.sold / t.capacity) * 100)}%` }}
+                      />
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </section>
+
+            <section>
+              <h4 className={heading}>Recent check-ins</h4>
+              {recent.length === 0 && <p className="text-[13px] text-slate-500">Nobody has checked in yet.</p>}
+              <ul className="divide-y divide-slate-100 text-[13px]">
+                {recent.map((t) => (
+                  <li key={t.id} className="py-2 flex justify-between gap-3">
+                    <span className="truncate">
+                      <span className="font-medium text-slate-900">{t.holderName}</span>{' '}
+                      <span className="text-slate-500">· {t.ticketTypeName}</span>
+                    </span>
+                    <span className="text-slate-400 shrink-0">{clock(t.at)}</span>
+                  </li>
+                ))}
+              </ul>
+            </section>
           </div>
-        </div>
+        )}
       </div>
-      <div className="p-space-lg bg-surface-container-low">
-        <button className={`w-full py-2.5 text-center ${btn.secondary}`} onClick={onClose}>
+      <div className="p-5 flex gap-2">
+        {event.status === 'approved' && (
+          <Link to={`/check-in?event=${id}`} className={`${btn.primary} flex-1`}>
+            <Icon name="qr_code_scanner" className="text-[18px]" />
+            Open check-in
+          </Link>
+        )}
+        <button className={`${btn.secondary} flex-1`} onClick={onClose} type="button">
           Close
         </button>
       </div>

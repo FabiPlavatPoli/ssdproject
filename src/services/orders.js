@@ -1,5 +1,6 @@
-import { collection, doc, getDoc, runTransaction, serverTimestamp } from 'firebase/firestore'
+import { collection, doc, getDoc, serverTimestamp } from 'firebase/firestore'
 import { db } from '../firebase'
+import { transact } from './transaction'
 import { priceOrder } from '../lib/pricing'
 import { buildTicket, newTicketId } from '../lib/ticketFactory'
 import { normalizeCode } from './discountCodes'
@@ -41,7 +42,7 @@ export function placeOrder(user, eventId, quantities, discountCode = null) {
   if (wanted.length > MAX_TYPES_PER_ORDER)
     return Promise.reject(fail(`You can mix up to ${MAX_TYPES_PER_ORDER} ticket types per order.`))
 
-  return runTransaction(db, async (tx) => {
+  return transact(async (tx) => {
     // Firestore transactions need every read before the first write.
     const eventSnap = await tx.get(doc(db, 'events', eventId))
     const event = eventSnap.exists() ? { id: eventId, ...eventSnap.data() } : null

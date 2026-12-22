@@ -2,6 +2,7 @@ import {
   addDoc,
   collection,
   doc,
+  limit,
   getDocs,
   onSnapshot,
   query,
@@ -147,12 +148,62 @@ export async function deleteEvent(user, event) {
       query(collection(db, 'discountCodes'), where('eventId', '==', event.id), where('organizerId', '==', event.organizerId ?? user.uid)),
     ),
   ])
+  // Buyers still need the event for their tickets, so it can only be cancelled.
+  if (types.docs.some((d) => d.data().sold > 0)) throw new Error('People have tickets for this event. Cancel it instead of deleting it.')
   const batch = writeBatch(db)
   types.docs.forEach((d) => batch.delete(d.ref))
   codes.docs.forEach((d) => batch.delete(d.ref))
   batch.delete(doc(db, 'events', event.id))
   await batch.commit()
   await deletePoster(event.posterPath)
+}
+
+// ---- Cancel a live event (UC8), or remove it as an admin ----
+const CHUNK = 200
+
+/** Cancel every valid ticket of a cancelled event, in batches. Safe to run again if it was interrupted. */
+export async function cancelEventTickets(event) {
+  const valid = query(
+    collection(db, 'tickets'),
+    where('eventId', '==', event.id),
+    where('organizerId', '==', event.organizerId),
+    where('status', '==', 'valid'),
+    limit(CHUNK),
+  )
+  let failures = 0
+  for (;;) {
+    const { docs } = await getDocs(valid)
+    if (docs.length === 0) return
+    const batch = writeBatch(db)
+    docs.forEach((d) => batch.update(d.ref, { status: 'cancelled', cancelledBy: 'event', cancelledAt: serverTimestamp() }))
+    try {
+      await batch.commit()
+    } catch (err) {
+      // The email function cancels tickets too; if it got to one of these first, look again.
+      if (++failures === 3) throw err
+    }
+  }
+}
+
+/** Close the event first, so nobody can buy while its tickets are being cancelled. */
+export async function cancelEvent(user, event, reason) {
+  const batch = writeBatch(db)
+  batch.update(doc(db, 'events', event.id), {
+    status: 'cancelled',
+    cancelReason: reason,
+    cancelledBy: user.uid,
+    cancelledAt: serverTimestamp(),
+  })
+  if (user.role === 'admin')
+    batch.set(auditRef(), {
+      type: 'remove',
+      text: `Removed “${event.title}”: ${reason}`,
+      actorId: user.uid,
+      actorName: user.name,
+      createdAt: serverTimestamp(),
+    })
+  await batch.commit()
+  await cancelEventTickets(event)
 }
 
 /** Keep the event's "from" price (shown on Discover) in step with its cheapest ticket type on sale. */

@@ -4,9 +4,9 @@ const corner = 'absolute w-8 h-8 transition-colors duration-300'
 
 const FLASH_COLOR = {
   admitted: 'border-emerald-400',
-  override: 'border-emerald-400',
   duplicate: 'border-amber-400',
   cancelled: 'border-rose-500',
+  wrongevent: 'border-rose-500',
   notfound: 'border-rose-500',
 }
 

@@ -29,10 +29,11 @@ function toCard(item, event, now) {
     tier: item.ticketTypeName,
     holder: item.holderName,
     image: eventImage(event ?? { posterUrl: item.eventPosterUrl, category: item.eventCategory }),
+    eventCancelled: event?.status === 'cancelled' || item.cancelledBy === 'event',
     past: new Date(startsAt) <= now,
-    canCancel: item.status === 'valid' && !!event && cancelDeadline(event) > now,
+    canCancel: item.status === 'valid' && event?.status === 'approved' && cancelDeadline(event) > now,
     claimUntil: item.claimUntil?.toDate() ?? null,
-    canClaim: item.status === 'notified' && item.claimUntil?.toDate() > now,
+    canClaim: event?.status === 'approved' && item.status === 'notified' && item.claimUntil?.toDate() > now,
   }
 }
 

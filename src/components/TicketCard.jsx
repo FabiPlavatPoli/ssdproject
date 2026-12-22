@@ -54,12 +54,12 @@ export default function TicketCard({ ticket, waitlist = false, index = 0, onView
             ) : (
               <span className={`${chip} bg-amber-50 text-amber-700 ring-amber-200/70 flex items-center gap-1`}>
                 <Icon name="hourglass_top" className="text-[13px]" />
-                {ticket.status === 'notified' ? 'Offer expired' : 'Waiting'}
+                {ticket.eventCancelled ? 'Event cancelled' : ticket.status === 'waiting' ? 'Waiting' : 'Offer expired'}
               </span>
             )
           ) : (
             <>
-              <span className={`${chip} ${status.className}`}>{status.label}</span>
+              <span className={`${chip} ${status.className}`}>{ticket.status === 'cancelled' && ticket.eventCancelled ? 'Event cancelled' : status.label}</span>
               {ticket.status === 'valid' && (
                 <button type="button" onClick={() => onViewQr(ticket)} className={btnSm.primary}>
                   {/* Wrapped: the Google Fonts icon CSS would override `hidden` on the icon itself */}
