@@ -8,9 +8,10 @@ const STATUS = {
   pending: { label: 'In review', className: 'bg-amber-50 text-amber-700' },
   approved: { label: 'Live', className: 'bg-emerald-50 text-emerald-700' },
   rejected: { label: 'Rejected', className: 'bg-rose-50 text-rose-700' },
+  cancelled: { label: 'Cancelled', className: 'bg-slate-100 text-slate-600' },
 }
 
-export default function EventsTable({ events, loading, onStats, onDelete, onCreate }) {
+export default function EventsTable({ events, loading, onStats, onCancel, onDelete, onCreate }) {
   const [query, setQuery] = useState('')
   const rows = useMemo(() => {
     const q = query.toLowerCase().trim()
@@ -53,6 +54,7 @@ export default function EventsTable({ events, loading, onStats, onDelete, onCrea
             const status = STATUS[e.status] ?? STATUS.pending
             const items = [
               ...(e.status === 'approved' ? [{ label: 'Live stats', icon: 'monitoring', onClick: () => onStats(e) }] : []),
+              ...(e.status === 'approved' ? [{ label: 'Cancel event', icon: 'event_busy', danger: true, onClick: () => onCancel(e) }] : []),
               { label: 'Delete', icon: 'delete', danger: true, onClick: () => onDelete(e) },
             ]
             return (

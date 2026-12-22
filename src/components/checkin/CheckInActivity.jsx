@@ -2,9 +2,9 @@ import Icon from '../Icon'
 
 const RESULT = {
   admitted: { label: 'Admitted', dot: 'bg-emerald-500' },
-  override: { label: 'Override', dot: 'bg-emerald-500' },
   duplicate: { label: 'Duplicate', dot: 'bg-amber-500' },
   cancelled: { label: 'Cancelled', dot: 'bg-rose-500' },
+  wrongevent: { label: 'Other event', dot: 'bg-rose-500' },
   notfound: { label: 'Unknown', dot: 'bg-rose-500' },
 }
 

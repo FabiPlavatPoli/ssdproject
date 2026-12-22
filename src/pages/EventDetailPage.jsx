@@ -34,12 +34,12 @@ export default function EventDetailPage() {
   const [toast, showToast] = useToast()
   const now = useNow()
 
-  // Rules only expose approved events publicly, so a refused read also means "not found".
+  // Rules only expose approved and cancelled events publicly, so a refused read also means "not found".
   useEffect(
     () =>
       watchEvent(
         id,
-        (e) => setLoaded({ id, event: e?.status === 'approved' ? e : null }),
+        (e) => setLoaded({ id, event: ['approved', 'cancelled'].includes(e?.status) ? e : null }),
         () => setLoaded({ id, event: null }),
       ),
     [id],
@@ -122,7 +122,13 @@ export default function EventDetailPage() {
           key={`${event.id}:${order?.id}`} // start empty again after an order
           eventId={event.id}
           tiers={tiers}
-          started={started}
+          closedReason={
+            loaded.event.status === 'cancelled'
+              ? `This event was cancelled.${loaded.event.cancelReason ? ` Reason: ${loaded.event.cancelReason}` : ''}`
+              : started
+                ? 'This event has started, so tickets are no longer on sale.'
+                : null
+          }
           signedIn={!!user}
           waitingFor={waitingFor}
           onCheckout={withAccount(setCart)}

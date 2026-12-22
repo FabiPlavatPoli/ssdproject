@@ -8,9 +8,11 @@ import Toast from '../components/Toast'
 import { useToast } from '../hooks/useToast'
 import { useAuth } from '../auth/useAuth'
 import { authErrorMessage } from '../auth/roles'
-import { eventImage, formatStart, reviewEvent, watchApprovedEvents, watchPendingEvents } from '../services/events'
+import { cancelEvent, eventImage, formatStart, reviewEvent, watchApprovedEvents, watchPendingEvents } from '../services/events'
 import { changeRole, setBlocked, watchUsers } from '../services/users'
 import { watchAuditLog } from '../services/audit'
+import CancelEventModal from '../components/CancelEventModal'
+import LiveEventsPanel from '../components/admin/LiveEventsPanel'
 import SubmissionCard from '../components/admin/SubmissionCard'
 import SubmissionDetailsModal from '../components/admin/SubmissionDetailsModal'
 import RejectModal from '../components/admin/RejectModal'
@@ -32,6 +34,7 @@ function stamp(ts) {
 const AUDIT_STYLE = {
   approve: { icon: 'check_circle', tone: 'text-tertiary' },
   reject: { icon: 'cancel', tone: 'text-error' },
+  remove: { icon: 'event_busy', tone: 'text-error' },
   role: { icon: 'manage_accounts', tone: 'text-primary' },
   block: { icon: 'block', tone: 'text-error' },
   unblock: { icon: 'lock_open', tone: 'text-tertiary' },
@@ -54,7 +57,8 @@ export default function AdminPage() {
   const [tab, setTab] = useState('submissions')
   const [subFilter, setSubFilter] = useState('all')
   const [pending, setPending] = useState([])
-  const [approvedCount, setApprovedCount] = useState(0)
+  const [liveEvents, setLiveEvents] = useState([])
+  const [removeFor, setRemoveFor] = useState(null)
   const [rawUsers, setRawUsers] = useState([])
   const [rawAudit, setRawAudit] = useState([])
   const [leaving, setLeaving] = useState(() => new Set())
@@ -69,7 +73,7 @@ export default function AdminPage() {
     const fail = (err) => showToast(authErrorMessage(err), 'error')
     const subs = [
       watchPendingEvents(setPending, fail),
-      watchApprovedEvents((list) => setApprovedCount(list.length), fail),
+      watchApprovedEvents(setLiveEvents, fail),
       watchUsers(setRawUsers, fail),
       watchAuditLog(setRawAudit, fail),
     ]
@@ -175,7 +179,7 @@ export default function AdminPage() {
   const kpis = [
     { label: 'Pending review', value: submissions.length },
     { label: 'Active users', value: rawUsers.length - blockedUsers },
-    { label: 'Live events', value: approvedCount },
+    { label: 'Live events', value: liveEvents.length },
     { label: 'Blocked users', value: blockedUsers, tone: blockedUsers ? 'danger' : 'default' },
   ]
 
@@ -186,6 +190,7 @@ export default function AdminPage() {
 
   const tabs = [
     ['submissions', `Submissions (${submissions.length})`],
+    ['live', `Live events (${liveEvents.length})`],
     ['users', `Users (${rawUsers.length})`],
     ['audits', 'Policies & audit log'],
   ]
@@ -278,6 +283,8 @@ export default function AdminPage() {
           </div>
         )}
 
+        {tab === 'live' && <LiveEventsPanel events={liveEvents} onRemove={setRemoveFor} />}
+
         {tab === 'users' && (
           <UsersPanel users={users} onChangeRole={setRoleFor} onBlock={setBlockFor} onUnblock={unblock} />
         )}
@@ -287,6 +294,18 @@ export default function AdminPage() {
 
       <SubmissionDetailsModal submission={detailsFor} onClose={() => setDetailsFor(null)} />
       {rejectFor && <RejectModal submission={rejectFor} onClose={() => setRejectFor(null)} onConfirm={reject} />}
+      {removeFor && (
+        <CancelEventModal
+          byAdmin
+          event={removeFor}
+          onClose={() => setRemoveFor(null)}
+          onConfirm={async (reason) => {
+            await cancelEvent(me, removeFor, reason)
+            setRemoveFor(null)
+            showToast(`“${removeFor.title}” removed.`)
+          }}
+        />
+      )}
       {roleFor && <ChangeRoleModal user={roleFor} onClose={() => setRoleFor(null)} onSave={saveRole} />}
       <BlockUserModal user={blockFor} onClose={() => setBlockFor(null)} onConfirm={block} />
       <Toast {...toast} />

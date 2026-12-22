@@ -20,14 +20,17 @@ service cloud.firestore {
 
       // Self sign-up: only attendee/organizer, never blocked, fixed set of fields.
       allow create: if signedIn() && request.auth.uid == uid
-        && request.resource.data.keys().hasOnly(['name', 'email', 'role', 'organization', 'blocked', 'createdAt'])
+        && request.resource.data.keys().hasOnly(['name', 'email', 'role', 'organization', 'phone', 'blocked', 'createdAt'])
         && request.resource.data.role in ['attendee', 'organizer']
         && request.resource.data.blocked == false
+        && (request.resource.data.role == 'attendee'
+            || (request.resource.data.organization is string && request.resource.data.phone is string
+                && request.resource.data.phone.size() >= 7 && request.resource.data.phone.size() <= 20))
         && request.resource.data.email == request.auth.token.email;
 
       // Users may edit their own name/organization; admins may change role/blocked of *other* users.
       allow update: if
-        (request.auth.uid == uid && active() && changed().hasOnly(['name', 'organization']))
+        (request.auth.uid == uid && active() && changed().hasOnly(['name', 'organization', 'phone']))
         || (isAdmin() && request.auth.uid != uid
           && changed().hasOnly(['role', 'blocked', 'updatedAt'])
           && request.resource.data.role in ['attendee', 'organizer', 'admin']
@@ -45,8 +48,9 @@ service cloud.firestore {
     }
 
     match /events/{eventId} {
-      // Published events are public; owners and admins also see pending/rejected ones.
-      allow read: if resource.data.status == 'approved'
+      // Published events are public, and stay readable once cancelled so ticket holders can see why.
+      // Owners and admins also see pending/rejected ones.
+      allow read: if resource.data.status in ['approved', 'cancelled']
         || (signedIn() && (resource.data.organizerId == request.auth.uid || isAdmin()));
 
       // Organizers submit events for review.
@@ -58,6 +62,7 @@ service cloud.firestore {
       allow update: if
         // Owners edit their event's content. Status may only move rejected -> pending (resubmission).
         (isOrganizer() && resource.data.organizerId == request.auth.uid
+          && resource.data.status != 'cancelled'
           && request.resource.data.organizerId == resource.data.organizerId
           && changed().hasOnly(['title', 'category', 'startsAt', 'venue', 'description', 'capacity', 'price',
                                 'posterUrl', 'posterPath', 'updatedAt', 'status', 'rejectionReason',
@@ -65,8 +70,17 @@ service cloud.firestore {
           && (request.resource.data.status == resource.data.status
               || (resource.data.status == 'rejected' && request.resource.data.status == 'pending'))
           && validEvent(request.resource.data))
+        // UC8: the owner cancels a live event, or an admin removes it. This is final.
+        || ((isAdmin() || (isOrganizer() && resource.data.organizerId == request.auth.uid))
+          && resource.data.status == 'approved'
+          && request.resource.data.status == 'cancelled'
+          && changed().hasOnly(['status', 'cancelReason', 'cancelledBy', 'cancelledAt'])
+          && request.resource.data.cancelReason is string && request.resource.data.cancelReason.size() <= 500
+          && request.resource.data.cancelledBy == request.auth.uid
+          && request.resource.data.cancelledAt == request.time)
         // Admins approve/reject; only the review fields may change.
         || (isAdmin()
+          && resource.data.status == 'pending'
           && changed().hasOnly(['status', 'reviewedAt', 'reviewedBy', 'rejectionReason'])
           && request.resource.data.status in ['approved', 'rejected']);
 
@@ -242,8 +256,35 @@ service cloud.firestore {
       let until = get(/databases/$(database)/documents/events/$(eventId)).data.get('cancelUntil', null);
       return until == null || request.time < until;
     }
+    function managesTicket() {
+      return isAdmin() || (isOrganizer() && resource.data.organizerId == request.auth.uid);
+    }
+    function eventStatus() {
+      return get(/databases/$(database)/documents/events/$(resource.data.eventId)).data.status;
+    }
+    // UC10: a valid ticket is used once, and only while the event is live.
+    function checksIn() {
+      return managesTicket()
+        && resource.data.status == 'valid'
+        && request.resource.data.status == 'used'
+        && changed().hasOnly(['status', 'checkedInAt', 'checkedInBy'])
+        && request.resource.data.checkedInAt == request.time
+        && request.resource.data.checkedInBy == request.auth.uid
+        && eventStatus() == 'approved';
+    }
+    // UC8: after an event is cancelled, its valid tickets follow.
+    function cancelledWithEvent() {
+      return managesTicket()
+        && resource.data.status == 'valid'
+        && request.resource.data.status == 'cancelled'
+        && changed().hasOnly(['status', 'cancelledAt', 'cancelledBy'])
+        && request.resource.data.cancelledBy == 'event'
+        && eventStatus() == 'cancelled';
+    }
 
     match /tickets/{ticketId} {
+      // Check-in has to be able to tell that a code does not exist.
+      allow get: if resource == null && isOrganizer();
       allow read: if signedIn()
         && (resource.data.userId == request.auth.uid || resource.data.organizerId == request.auth.uid || isAdmin());
       allow create: if active()
@@ -254,12 +295,13 @@ service cloud.firestore {
         && request.resource.data.createdAt == request.time
         && validTicket(request.resource.data, ticketId);
       // Holders can only cancel, before the deadline, while giving the place back.
-      allow update: if active()
+      allow update: if checksIn() || cancelledWithEvent() || active()
         && resource.data.userId == request.auth.uid
         && resource.data.status == 'valid'
         && request.resource.data.status == 'cancelled'
         && changed().hasOnly(['status', 'cancelledAt'])
         && getAfter(/databases/$(database)/documents/ticketTypes/$(resource.data.ticketTypeId)).data.lastCancelledTicketId == ticketId
+        && eventStatus() == 'approved'
         && beforeCancelDeadline(resource.data.eventId);
       allow delete: if false;
     }
