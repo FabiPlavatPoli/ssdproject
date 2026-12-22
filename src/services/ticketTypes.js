@@ -3,7 +3,6 @@ import {
   collection,
   deleteDoc,
   doc,
-  getDocs,
   onSnapshot,
   query,
   serverTimestamp,
@@ -22,8 +21,6 @@ const fromSnap = (snap) =>
 
 export const watchTicketTypes = (eventId, cb, onError) =>
   onSnapshot(query(col, where('eventId', '==', eventId)), (s) => cb(fromSnap(s)), onError)
-
-export const getTicketTypes = async (eventId) => fromSnap(await getDocs(query(col, where('eventId', '==', eventId))))
 
 const clean = (form) => ({
   name: form.name.trim(),
@@ -50,6 +47,9 @@ export const setTicketTypeActive = (id, active) => updateDoc(doc(db, 'ticketType
 
 export const deleteTicketType = (id) => deleteDoc(doc(db, 'ticketTypes', id))
 
+/** Every ticket type, for sold-out badges on Discover. */
+export const watchAllTicketTypes = (cb, onError) => onSnapshot(col, (s) => cb(fromSnap(s)), onError)
+
 /** Public event page: ticket types → the tier shape the ticket picker uses. */
 export const toTiers = (types) =>
   types
@@ -59,5 +59,6 @@ export const toTiers = (types) =>
       name: t.name,
       price: t.price,
       max: Math.max(1, Math.min(t.perOrderMax, t.quantity - (t.sold ?? 0))),
+      left: Math.max(0, t.quantity - (t.sold ?? 0)),
       soldOut: (t.sold ?? 0) >= t.quantity,
     }))
